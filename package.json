@@ -1,0 +1,35 @@
+{
+  "name": "bamboo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bamboo — Digital Savings Circle Platform for Liberia",
+  "scripts": {
+    "dev:web": "pnpm --filter @bamboo/web dev",
+    "dev:mobile": "pnpm --filter @bamboo/mobile start",
+    "dev:api": "pnpm --filter @bamboo/api dev",
+    "build:web": "pnpm --filter @bamboo/web build",
+    "db:up": "docker compose up -d",
+    "lint": "eslint . --ext .ts,.tsx",
+    "format": "prettier --write \"**/*.{ts,tsx,json,md}\""
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@prisma/client",
+      "@prisma/engines",
+      "esbuild",
+      "prisma"
+    ]
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@typescript-eslint/eslint-plugin": "^8.58.1",
+    "@typescript-eslint/parser": "^8.58.1",
+    "eslint": "^10.2.0",
+    "eslint-config-prettier": "^10.1.8",
+    "prettier": "^3.8.2",
+    "typescript": "^5.9.3"
+  }
+}

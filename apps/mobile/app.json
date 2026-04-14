@@ -1,0 +1,9 @@
+{
+  "expo": {
+    "name": "Bamboo",
+    "slug": "bamboo",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "platforms": ["ios", "android"]
+  }
+}

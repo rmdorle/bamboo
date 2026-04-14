@@ -1,0 +1,64 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+build/
+out/
+.next/
+.expo/
+.turbo/
+.cache/
+coverage/
+*.tsbuildinfo
+
+# Secrets & environment
+.env
+.env.*
+!.env.example
+*.local
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+credentials.json
+service-account*.json
+
+# Prisma local artifacts
+apps/api/prisma/migrations/**/migration_lock.toml.bak
+apps/api/prisma/dev.db*
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Editor / OS
+.vscode/
+!.vscode/extensions.json
+!.vscode/settings.json.example
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Test / tool caches
+.vitest/
+.jest/
+.eslintcache
+.stylelintcache
+
+# Skills directory (local only)
+.agents/
+.claude/
+skills-lock.json
+
+# Docker
+docker-compose.override.yml

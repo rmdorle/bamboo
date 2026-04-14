@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: bamboo_postgres
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: bamboo_dev
+      POSTGRES_USER: bamboo
+      POSTGRES_PASSWORD: bamboo_local
+    volumes:
+      - bamboo_pgdata:/var/lib/postgresql/data
+
+volumes:
+  bamboo_pgdata:
