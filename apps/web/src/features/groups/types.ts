@@ -1,6 +1,7 @@
 export type Currency = "USD" | "LRD";
 export type Frequency = "weekly" | "biweekly" | "monthly";
 export type GroupStatus = "forming" | "active" | "completed";
+export type GroupVisibility = "private" | "public";
 
 export interface GroupMemberSummary {
   id: string;
@@ -23,6 +24,9 @@ export interface GroupWithMembers {
   frequency: Frequency;
   maxMembers: number;
   status: GroupStatus;
+  visibility?: GroupVisibility;
+  description?: string | null;
+  joinDeadline?: string | null;
   createdAt: string;
   members: GroupMemberSummary[];
   currentRound: {

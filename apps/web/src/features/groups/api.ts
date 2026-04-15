@@ -3,10 +3,13 @@ import type { Currency, Frequency, GroupWithMembers, GroupMemberSummary } from "
 
 export interface CreateGroupPayload {
   name: string;
+  description?: string;
   contributionAmount: number;
   currency: Currency;
   frequency: Frequency;
   maxMembers: number;
+  visibility?: "private" | "public";
+  joinDeadline?: string;
 }
 
 export async function createGroup(payload: CreateGroupPayload) {

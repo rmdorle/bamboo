@@ -1,10 +1,23 @@
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "framer-motion";
 import { Plus, UserPlus, Users } from "@phosphor-icons/react";
 import { PhoneInput } from "../auth/PhoneInput";
 import { inviteMember } from "./api";
 import type { GroupWithMembers } from "./types";
+import { api } from "../../lib/api";
+import { ReliabilityBadge, ReliabilitySnapshot } from "../../components/ReliabilityBadge";
+
+interface ReliabilityLookup {
+  exists: boolean;
+  user?: { id: string; phoneNumber: string; displayName: string | null };
+  reliability?: ReliabilitySnapshot;
+}
+
+async function lookupByPhone(phoneNumber: string): Promise<ReliabilityLookup> {
+  const res = await api.get("/reliability/by-phone", { params: { phoneNumber } });
+  return res.data.data as ReliabilityLookup;
+}
 
 interface Props {
   group: GroupWithMembers;
@@ -26,6 +39,13 @@ export function InviteMembers({ group }: Props) {
 
   const valid = /^\+[1-9]\d{7,14}$/.test(phone);
   const full = group.members.length >= group.maxMembers;
+
+  const lookup = useQuery({
+    queryKey: ["reliability-lookup", phone],
+    queryFn: () => lookupByPhone(phone),
+    enabled: valid,
+    staleTime: 30_000,
+  });
 
   return (
     <div className="flex flex-col gap-6">
@@ -83,6 +103,30 @@ export function InviteMembers({ group }: Props) {
             <span className="text-sm font-medium">Invite a member</span>
           </div>
           <PhoneInput value={phone} onChange={setPhone} disabled={mutation.isPending} />
+          {valid && lookup.data && lookup.data.exists && lookup.data.reliability && (
+            <motion.div
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="flex items-center justify-between rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5"
+            >
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-zinc-900">
+                  {lookup.data.user?.displayName ?? "Existing Bamboo member"}
+                </p>
+                <p className="tabular font-mono text-[11px] text-zinc-500">
+                  {lookup.data.reliability.totalExpected > 0
+                    ? `${lookup.data.reliability.onTimeCount} of ${lookup.data.reliability.totalExpected} on time`
+                    : "No payment history yet"}
+                </p>
+              </div>
+              <ReliabilityBadge reliability={lookup.data.reliability} variant="full" />
+            </motion.div>
+          )}
+          {valid && lookup.data && !lookup.data.exists && (
+            <p className="rounded-xl border border-dashed border-zinc-200 px-3 py-2.5 text-xs text-zinc-600">
+              New to Bamboo — they'll create an account when they accept the invite.
+            </p>
+          )}
           <motion.button
             type="button"
             disabled={!valid || mutation.isPending}

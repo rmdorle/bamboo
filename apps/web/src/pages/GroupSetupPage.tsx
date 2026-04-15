@@ -1,28 +1,33 @@
 import { useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { motion } from "framer-motion";
-import { ArrowLeft } from "@phosphor-icons/react";
+import { AppLayout } from "../layouts/AppLayout";
 import { CreateGroupForm } from "../features/groups/CreateGroupForm";
 import { InviteMembers } from "../features/groups/InviteMembers";
 import { PayoutOrder } from "../features/groups/PayoutOrder";
 import { ActivateGroupButton } from "../features/groups/ActivateGroupButton";
 import { getGroup } from "../features/groups/api";
 import type { GroupWithMembers } from "../features/groups/types";
-import { cn } from "../lib/cn";
 
 type SetupStep = "details" | "members" | "order" | "review";
 
-const STEPS: Array<{ id: SetupStep; label: string }> = [
-  { id: "details", label: "Details" },
-  { id: "members", label: "Members" },
-  { id: "order", label: "Order" },
-  { id: "review", label: "Review" },
+const STEPS: Array<{ id: SetupStep; label: string; hint: string }> = [
+  { id: "details", label: "Details", hint: "Name, rules, visibility" },
+  { id: "members", label: "Members", hint: "Invite or review" },
+  { id: "order", label: "Payout order", hint: "Who goes first" },
+  { id: "review", label: "Review", hint: "Activate" },
 ];
+
+const LABEL: React.CSSProperties = {
+  fontSize: 10,
+  textTransform: "uppercase",
+  letterSpacing: "0.08em",
+  color: "var(--text-muted)",
+  fontWeight: 600,
+};
 
 export function GroupSetupPage() {
   const { id: paramId } = useParams();
-  const navigate = useNavigate();
   const [createdId, setCreatedId] = useState<string | null>(paramId ?? null);
   const [step, setStep] = useState<SetupStep>(paramId ? "members" : "details");
 
@@ -38,130 +43,174 @@ export function GroupSetupPage() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-[1080px] px-6 py-10 sm:px-10">
-      <header className="mb-8 flex items-center justify-between">
-        <button
-          type="button"
-          onClick={() => navigate("/dashboard")}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-800"
+    <AppLayout>
+      <div>
+        <div style={LABEL}>New circle</div>
+        <div
+          style={{
+            fontSize: 22,
+            fontWeight: 700,
+            color: "var(--text-primary)",
+            letterSpacing: "-0.02em",
+            marginTop: 4,
+          }}
         >
-          <ArrowLeft size={14} weight="bold" />
-          Dashboard
-        </button>
-        <div className="flex items-center gap-2 font-mono text-xs text-zinc-500">
-          <div className="h-5 w-5 rounded-md bg-accent" />
-          <span>Bamboo</span>
+          {groupQuery.data?.name ?? "Create a Circle"}
         </div>
-      </header>
+        <div style={{ fontSize: 13, color: "var(--text-secondary)", marginTop: 6, maxWidth: 640 }}>
+          A Circle is a savings round shared with trusted members. Choose private to invite only,
+          or public to open a seat on the marketplace.
+        </div>
+      </div>
 
-      <div className="grid grid-cols-1 gap-10 md:grid-cols-[220px_1fr]">
-        <nav className="flex flex-row gap-2 md:flex-col md:gap-1">
-          {STEPS.map((s, i) => {
-            const enabled = canReach(s.id, createdId, groupQuery.data ?? null);
-            const active = step === s.id;
-            return (
-              <button
-                key={s.id}
-                type="button"
-                disabled={!enabled}
-                onClick={() => enabled && setStep(s.id)}
-                className={cn(
-                  "flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition-all",
-                  active
-                    ? "bg-zinc-900 text-white"
-                    : enabled
-                      ? "text-zinc-700 hover:bg-zinc-100"
-                      : "cursor-not-allowed text-zinc-300",
-                )}
-              >
-                <span
-                  className={cn(
-                    "flex h-6 w-6 items-center justify-center rounded-full font-mono text-[11px] tabular",
-                    active
-                      ? "bg-white/15 text-white"
-                      : enabled
-                        ? "bg-zinc-100 text-zinc-600"
-                        : "bg-zinc-50 text-zinc-300",
-                  )}
-                >
-                  {i + 1}
-                </span>
-                <span className="font-medium">{s.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "220px 1fr",
+          gap: 24,
+          alignItems: "flex-start",
+        }}
+      >
+        <Stepper
+          current={step}
+          onChange={setStep}
+          createdId={createdId}
+          group={groupQuery.data ?? null}
+        />
 
         <section>
-          <motion.div
-            key={step}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ type: "spring", stiffness: 100, damping: 20 }}
-          >
-            {step === "details" && (
-              <Panel
-                title="Create your group"
-                description="Set the rules. You can invite members after."
-              >
-                <CreateGroupForm onCreated={handleCreated} />
-              </Panel>
-            )}
+          {step === "details" && (
+            <Panel
+              title="Set up your Circle"
+              description="Pick how the Circle runs. You can invite members next."
+            >
+              <CreateGroupForm onCreated={handleCreated} />
+            </Panel>
+          )}
 
-            {step === "members" && groupQuery.data && (
-              <Panel
-                title={groupQuery.data.name}
-                description="Invite members by phone. They'll get an SMS invite."
-              >
-                <InviteMembers group={groupQuery.data} />
-                <div className="mt-6 flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => setStep("order")}
-                    disabled={groupQuery.data.members.length < 2}
-                    className="rounded-xl bg-zinc-900 px-4 py-2.5 text-sm font-medium text-white transition-all hover:bg-zinc-800 disabled:cursor-not-allowed disabled:bg-zinc-300"
-                  >
-                    Continue to payout order
-                  </button>
-                </div>
-              </Panel>
-            )}
+          {step === "members" && groupQuery.data && (
+            <Panel
+              title="Invite members"
+              description={
+                groupQuery.data.visibility === "public"
+                  ? "Public Circles get members from the marketplace, but you can also invite directly."
+                  : "Invite by phone. Each invitee gets an SMS."
+              }
+            >
+              <InviteMembers group={groupQuery.data} />
+              <div style={{ marginTop: 20, display: "flex", justifyContent: "flex-end" }}>
+                <PrimaryButton
+                  disabled={groupQuery.data.members.length < 2}
+                  onClick={() => setStep("order")}
+                >
+                  Continue to payout order
+                </PrimaryButton>
+              </div>
+            </Panel>
+          )}
 
-            {step === "order" && groupQuery.data && (
-              <Panel
-                title="Set the payout order"
-                description="Drag to arrange, or let Bamboo randomize fairly."
-              >
-                <PayoutOrder group={groupQuery.data} />
-                <div className="mt-6 flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => setStep("review")}
-                    className="rounded-xl bg-zinc-900 px-4 py-2.5 text-sm font-medium text-white transition-all hover:bg-zinc-800"
-                  >
-                    Review and activate
-                  </button>
-                </div>
-              </Panel>
-            )}
+          {step === "order" && groupQuery.data && (
+            <Panel
+              title="Set the payout order"
+              description="Drag to arrange, or let Bamboo randomize fairly."
+            >
+              <PayoutOrder group={groupQuery.data} />
+              <div style={{ marginTop: 20, display: "flex", justifyContent: "flex-end" }}>
+                <PrimaryButton onClick={() => setStep("review")}>
+                  Review and activate
+                </PrimaryButton>
+              </div>
+            </Panel>
+          )}
 
-            {step === "review" && groupQuery.data && (
-              <Panel
-                title="Review and activate"
-                description="Everything in order? Activation starts round 1."
-              >
-                <ReviewSummary group={groupQuery.data} />
-                <div className="mt-8">
-                  <ActivateGroupButton group={groupQuery.data} />
-                </div>
-              </Panel>
-            )}
+          {step === "review" && groupQuery.data && (
+            <Panel
+              title="Review and activate"
+              description="Everything in order? Activation starts round 1."
+            >
+              <ReviewSummary group={groupQuery.data} />
+              <div style={{ marginTop: 24 }}>
+                <ActivateGroupButton group={groupQuery.data} />
+              </div>
+            </Panel>
+          )}
 
-            {groupQuery.isLoading && step !== "details" && <PanelSkeleton />}
-          </motion.div>
+          {groupQuery.isLoading && step !== "details" && <PanelSkeleton />}
         </section>
       </div>
-    </div>
+    </AppLayout>
+  );
+}
+
+function Stepper({
+  current,
+  onChange,
+  createdId,
+  group,
+}: {
+  current: SetupStep;
+  onChange: (s: SetupStep) => void;
+  createdId: string | null;
+  group: GroupWithMembers | null;
+}) {
+  return (
+    <nav style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      {STEPS.map((s, i) => {
+        const enabled = canReach(s.id, createdId, group);
+        const active = current === s.id;
+        return (
+          <button
+            key={s.id}
+            type="button"
+            disabled={!enabled}
+            onClick={() => enabled && onChange(s.id)}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 12,
+              padding: "10px 12px",
+              borderRadius: "var(--radius-sm)",
+              textAlign: "left",
+              background: active ? "var(--bg-accent-muted)" : "transparent",
+              color: active
+                ? "var(--green)"
+                : enabled
+                  ? "var(--text-secondary)"
+                  : "var(--text-hint)",
+              cursor: enabled ? "pointer" : "not-allowed",
+              border: active ? "0.5px solid rgba(0,194,122,0.35)" : "0.5px solid transparent",
+            }}
+          >
+            <span
+              style={{
+                width: 22,
+                height: 22,
+                borderRadius: "50%",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontSize: 10,
+                fontFamily: "ui-monospace, monospace",
+                fontWeight: 600,
+                background: active
+                  ? "rgba(0,194,122,0.15)"
+                  : enabled
+                    ? "var(--bg-surface-2)"
+                    : "transparent",
+                color: active ? "var(--green)" : "var(--text-muted)",
+                border: "0.5px solid var(--border)",
+              }}
+            >
+              {i + 1}
+            </span>
+            <span style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
+              <span style={{ fontSize: 13, fontWeight: active ? 600 : 500 }}>{s.label}</span>
+              <span style={{ fontSize: 10, color: "var(--text-muted)" }}>{s.hint}</span>
+            </span>
+          </button>
+        );
+      })}
+    </nav>
   );
 }
 
@@ -188,10 +237,32 @@ function Panel({
   children: React.ReactNode;
 }) {
   return (
-    <div className="rounded-2.5xl border border-zinc-200 bg-white p-8 shadow-diffusion md:p-10">
-      <header className="mb-6 border-b border-zinc-100 pb-4">
-        <h2 className="text-2xl font-semibold tracking-tight text-zinc-900">{title}</h2>
-        <p className="mt-1 text-sm text-zinc-600">{description}</p>
+    <div
+      style={{
+        background: "var(--bg-surface)",
+        border: "0.5px solid var(--border)",
+        borderRadius: "var(--radius-lg)",
+        padding: 24,
+      }}
+    >
+      <header
+        style={{
+          paddingBottom: 16,
+          marginBottom: 20,
+          borderBottom: "0.5px solid var(--border-subtle)",
+        }}
+      >
+        <h2
+          style={{
+            fontSize: 18,
+            fontWeight: 600,
+            color: "var(--text-primary)",
+            letterSpacing: "-0.01em",
+          }}
+        >
+          {title}
+        </h2>
+        <p style={{ marginTop: 4, fontSize: 12, color: "var(--text-secondary)" }}>{description}</p>
       </header>
       {children}
     </div>
@@ -200,34 +271,110 @@ function Panel({
 
 function PanelSkeleton() {
   return (
-    <div className="rounded-2.5xl border border-zinc-200 bg-white p-10">
-      <div className="h-6 w-40 animate-pulse rounded-md bg-zinc-100" />
-      <div className="mt-2 h-4 w-64 animate-pulse rounded-md bg-zinc-100" />
-      <div className="mt-8 space-y-3">
-        <div className="h-12 animate-pulse rounded-xl bg-zinc-50" />
-        <div className="h-12 animate-pulse rounded-xl bg-zinc-50" />
-        <div className="h-12 animate-pulse rounded-xl bg-zinc-50" />
+    <div
+      style={{
+        background: "var(--bg-surface)",
+        border: "0.5px solid var(--border)",
+        borderRadius: "var(--radius-lg)",
+        padding: 24,
+      }}
+    >
+      <div
+        style={{
+          height: 18,
+          width: 160,
+          background: "var(--bg-surface-2)",
+          borderRadius: 6,
+        }}
+      />
+      <div
+        style={{
+          height: 12,
+          width: 240,
+          background: "var(--bg-surface-2)",
+          borderRadius: 6,
+          marginTop: 10,
+        }}
+      />
+      <div style={{ marginTop: 24, display: "flex", flexDirection: "column", gap: 10 }}>
+        {[0, 1, 2].map((i) => (
+          <div
+            key={i}
+            style={{
+              height: 44,
+              background: "var(--bg-surface-2)",
+              borderRadius: "var(--radius-sm)",
+            }}
+          />
+        ))}
       </div>
     </div>
   );
 }
 
 function ReviewSummary({ group }: { group: GroupWithMembers }) {
+  const items: Array<{ label: string; value: string }> = [
+    { label: "Contribution", value: `${group.contributionAmount} ${group.currency}` },
+    { label: "Frequency", value: group.frequency },
+    { label: "Members", value: `${group.members.length} / ${group.maxMembers}` },
+    { label: "Status", value: group.status },
+  ];
   return (
-    <dl className="grid grid-cols-2 gap-y-6 md:grid-cols-4">
-      <SummaryItem label="Contribution" value={`${group.contributionAmount} ${group.currency}`} />
-      <SummaryItem label="Frequency" value={group.frequency} />
-      <SummaryItem label="Members" value={`${group.members.length} / ${group.maxMembers}`} />
-      <SummaryItem label="Status" value={group.status} />
+    <dl
+      style={{
+        display: "grid",
+        gridTemplateColumns: "repeat(4, 1fr)",
+        gap: 20,
+      }}
+    >
+      {items.map((i) => (
+        <div key={i.label}>
+          <dt style={LABEL}>{i.label}</dt>
+          <dd
+            style={{
+              marginTop: 6,
+              fontSize: 16,
+              fontWeight: 600,
+              color: "var(--text-primary)",
+              textTransform: "capitalize",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            {i.value}
+          </dd>
+        </div>
+      ))}
     </dl>
   );
 }
 
-function SummaryItem({ label, value }: { label: string; value: string }) {
+function PrimaryButton({
+  children,
+  onClick,
+  disabled,
+}: {
+  children: React.ReactNode;
+  onClick: () => void;
+  disabled?: boolean;
+}) {
   return (
-    <div>
-      <dt className="font-mono text-[10px] uppercase tracking-widest text-zinc-400">{label}</dt>
-      <dd className="mt-1 text-lg font-medium tabular text-zinc-900 capitalize">{value}</dd>
-    </div>
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      style={{
+        background: disabled ? "var(--bg-surface-2)" : "var(--green)",
+        color: disabled ? "var(--text-muted)" : "var(--text-on-accent)",
+        padding: "10px 18px",
+        borderRadius: "var(--radius-sm)",
+        fontWeight: 700,
+        fontSize: 12,
+        letterSpacing: "0.04em",
+        textTransform: "uppercase",
+        cursor: disabled ? "not-allowed" : "pointer",
+      }}
+    >
+      {children}
+    </button>
   );
 }
