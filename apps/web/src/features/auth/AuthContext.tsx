@@ -6,6 +6,9 @@ export interface AuthUser {
   phoneNumber: string;
   displayName: string | null;
   preferredCurrency: "USD" | "LRD";
+  mobileMoneyProvider: "orange" | "lonestar" | "both";
+  orangeMoneyNumber: string | null;
+  lonestarNumber: string | null;
 }
 
 export interface AuthContextValue {

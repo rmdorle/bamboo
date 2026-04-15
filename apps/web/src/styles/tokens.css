@@ -1,0 +1,22 @@
+:root {
+  --bg-base: #111110;
+  --bg-surface: #1a1a18;
+  --bg-surface-2: #0d0d0c;
+  --bg-accent: #00C27A;
+  --bg-accent-muted: #0d2b1e;
+  --border: #2a2a28;
+  --border-subtle: #222220;
+  --text-primary: #ffffff;
+  --text-secondary: #e0e0e0;
+  --text-muted: #555555;
+  --text-hint: #333333;
+  --text-on-accent: #000000;
+  --green: #00C27A;
+  --green-dark: #009960;
+  --amber: #EF9F27;
+  --red: #E24B4A;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --font: -apple-system, 'Inter', sans-serif;
+}

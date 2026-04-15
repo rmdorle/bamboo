@@ -1,66 +1,430 @@
 import { Link } from "react-router-dom";
-import { motion } from "framer-motion";
-import { Plus, SignOut } from "@phosphor-icons/react";
+import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../features/auth/useAuth";
+import { getMemberDashboard } from "../features/dashboard/api";
+import { AppLayout } from "../layouts/AppLayout";
+import type { DashboardGroup, ContributionHistoryEntry } from "../features/dashboard/types";
 
-export function DashboardPage() {
-  const { user, signOut } = useAuth();
+function greeting() {
+  const h = new Date().getHours();
+  if (h < 12) return "Good morning";
+  if (h < 18) return "Good afternoon";
+  return "Good evening";
+}
+
+function daysUntil(iso: string) {
+  const diffMs = new Date(iso).getTime() - Date.now();
+  return Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+}
+
+function formatAmount(amount: string | number, currency: string) {
+  const n = typeof amount === "string" ? Number(amount) : amount;
+  const symbol = currency === "USD" ? "$" : currency === "LRD" ? "L$" : "";
+  return `${symbol}${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+}
+
+const CARD: React.CSSProperties = {
+  background: "var(--bg-surface)",
+  border: "0.5px solid var(--border)",
+  borderRadius: "var(--radius-md)",
+  padding: 16,
+};
+
+const LABEL: React.CSSProperties = {
+  fontSize: 10,
+  textTransform: "uppercase",
+  letterSpacing: "0.08em",
+  color: "var(--text-muted)",
+  fontWeight: 500,
+};
+
+function reliabilityBucket(score: number): "great" | "good" | "fair" | "poor" {
+  if (score >= 90) return "great";
+  if (score >= 75) return "good";
+  if (score >= 50) return "fair";
+  return "poor";
+}
+
+function ReliabilityChip({ score }: { score: number }) {
+  const bucket = reliabilityBucket(score);
+  const palette: Record<string, { bg: string; fg: string; label: string }> = {
+    great: { bg: "#0d2b1e", fg: "var(--green)", label: "Great" },
+    good: { bg: "#0d2b1e", fg: "var(--green)", label: "Good" },
+    fair: { bg: "rgba(239,159,39,0.12)", fg: "var(--amber)", label: "Fair" },
+    poor: { bg: "rgba(226,75,74,0.12)", fg: "var(--red)", label: "Poor" },
+  };
+  const p = palette[bucket];
   return (
-    <div className="mx-auto w-full max-w-[1080px] px-6 py-10 sm:px-10">
-      <header className="mb-10 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div className="h-7 w-7 rounded-lg bg-accent" />
-          <span className="font-mono text-sm text-zinc-900">Bamboo</span>
-        </div>
+    <span
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        padding: "3px 8px",
+        borderRadius: 999,
+        background: p.bg,
+        color: p.fg,
+        fontSize: 10,
+        fontWeight: 600,
+        letterSpacing: "0.02em",
+      }}
+    >
+      {p.label}
+    </span>
+  );
+}
+
+function HeroCard({ group }: { group: DashboardGroup }) {
+  const round = group.currentRound!;
+  const amount = formatAmount(round.totalExpected, group.currency);
+  return (
+    <div
+      style={{
+        background: "var(--green)",
+        borderRadius: "var(--radius-lg)",
+        padding: 20,
+        color: "#000",
+      }}
+    >
+      <div
+        style={{
+          fontSize: 10,
+          textTransform: "uppercase",
+          letterSpacing: "0.08em",
+          color: "rgba(0,0,0,0.5)",
+          fontWeight: 600,
+        }}
+      >
+        Next payout
+      </div>
+      <div
+        style={{
+          fontSize: 32,
+          fontWeight: 700,
+          letterSpacing: "-1.5px",
+          lineHeight: 1.1,
+          marginTop: 6,
+        }}
+      >
+        {amount}
+      </div>
+      <div style={{ fontSize: 11, color: "rgba(0,0,0,0.45)", marginTop: 4 }}>
+        {group.currency === "USD" ? "USD" : group.currency} · {group.name} · Round {round.roundNumber}
+      </div>
+      <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
         <button
           type="button"
-          onClick={signOut}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition-all hover:border-zinc-300"
+          style={{
+            background: "rgba(0,0,0,0.12)",
+            color: "#000",
+            fontWeight: 600,
+            fontSize: 10,
+            padding: "8px 14px",
+            borderRadius: 8,
+            letterSpacing: "0.04em",
+            textTransform: "uppercase",
+          }}
         >
-          <SignOut size={14} weight="regular" />
-          Sign out
+          Pay now
         </button>
-      </header>
-
-      <section className="grid grid-cols-1 gap-10 md:grid-cols-[1.4fr_1fr]">
-        <div>
-          <p className="font-mono text-[11px] uppercase tracking-widest text-zinc-400">
-            Welcome back
-          </p>
-          <h1 className="mt-2 text-4xl font-semibold tracking-tighter leading-none text-zinc-900">
-            {user?.displayName ?? "Let's set up your first circle."}
-          </h1>
-          <p className="mt-4 max-w-[52ch] text-base leading-relaxed text-zinc-600">
-            Start a susu group with your family, coworkers, or market co-op. Bamboo keeps an
-            auditable ledger so every round stays fair.
-          </p>
-
-          <motion.div whileTap={{ scale: 0.98 }} className="mt-8 inline-block">
-            <Link
-              to="/groups/new"
-              className="group inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-3 text-sm font-medium text-white shadow-[0_6px_14px_-8px_rgba(4,120,87,0.7)] transition-all hover:bg-accent-muted active:-translate-y-[1px]"
-            >
-              <Plus size={16} weight="bold" />
-              Create a group
-            </Link>
-          </motion.div>
-        </div>
-
-        <aside className="rounded-2.5xl border border-zinc-200 bg-white p-6 shadow-diffusion">
-          <p className="font-mono text-[10px] uppercase tracking-widest text-zinc-400">
-            Your number
-          </p>
-          <p className="mt-2 font-mono text-lg tabular text-zinc-900">
-            {user?.phoneNumber}
-          </p>
-          <div className="mt-5 border-t border-zinc-100 pt-4">
-            <p className="font-mono text-[10px] uppercase tracking-widest text-zinc-400">
-              Preferred currency
-            </p>
-            <p className="mt-2 text-sm text-zinc-900">{user?.preferredCurrency ?? "USD"}</p>
-          </div>
-        </aside>
-      </section>
+        <Link
+          to={`/groups/${group.id}`}
+          style={{
+            background: "rgba(0,0,0,0.12)",
+            color: "#000",
+            fontWeight: 600,
+            fontSize: 10,
+            padding: "8px 14px",
+            borderRadius: 8,
+            letterSpacing: "0.04em",
+            textTransform: "uppercase",
+          }}
+        >
+          View group
+        </Link>
+      </div>
     </div>
+  );
+}
+
+function MetricCard({
+  label,
+  value,
+  trailing,
+}: {
+  label: string;
+  value: React.ReactNode;
+  trailing?: React.ReactNode;
+}) {
+  return (
+    <div style={CARD}>
+      <div style={LABEL}>{label}</div>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          marginTop: 10,
+          gap: 8,
+        }}
+      >
+        <div style={{ fontSize: 22, fontWeight: 600, color: "var(--text-primary)", letterSpacing: "-0.02em" }}>
+          {value}
+        </div>
+        {trailing}
+      </div>
+    </div>
+  );
+}
+
+function DueBadge({ iso }: { iso: string }) {
+  const d = daysUntil(iso);
+  let bg = "var(--bg-accent-muted)";
+  let fg = "var(--green)";
+  if (d < 2) {
+    bg = "rgba(226,75,74,0.12)";
+    fg = "var(--red)";
+  } else if (d < 7) {
+    bg = "rgba(239,159,39,0.12)";
+    fg = "var(--amber)";
+  }
+  return (
+    <span
+      style={{
+        background: bg,
+        color: fg,
+        fontSize: 10,
+        fontWeight: 600,
+        padding: "3px 8px",
+        borderRadius: 999,
+        letterSpacing: "0.02em",
+      }}
+    >
+      {d <= 0 ? "Due" : `${d}d`}
+    </span>
+  );
+}
+
+function GroupCard({ group }: { group: DashboardGroup }) {
+  const round = group.currentRound;
+  const collected = round ? Number(round.totalCollected) : 0;
+  const expected = round ? Number(round.totalExpected) : 1;
+  const pct = Math.min(100, Math.round((collected / expected) * 100));
+  return (
+    <Link to={`/groups/${group.id}`} style={{ ...CARD, display: "block" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div style={{ fontSize: 13, fontWeight: 600, color: "var(--text-primary)" }}>{group.name}</div>
+        <div style={{ fontSize: 10, color: "var(--text-muted)", fontFamily: "ui-monospace, monospace" }}>
+          Round {round?.roundNumber ?? "—"}
+        </div>
+      </div>
+      <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 4 }}>
+        {formatAmount(group.contributionAmount, group.currency)} · {group.frequency}
+      </div>
+      <div
+        style={{
+          marginTop: 14,
+          height: 3,
+          background: "var(--border)",
+          borderRadius: 2,
+          overflow: "hidden",
+        }}
+      >
+        <div style={{ width: `${pct}%`, height: "100%", background: "var(--green)" }} />
+      </div>
+      <div style={{ display: "flex", justifyContent: "space-between", marginTop: 8 }}>
+        <span style={{ fontSize: 10, color: "var(--text-muted)", fontFamily: "ui-monospace, monospace" }}>
+          {pct}% collected
+        </span>
+        {round && (
+          <span style={{ fontSize: 10, color: "var(--text-muted)", fontFamily: "ui-monospace, monospace" }}>
+            {new Date(round.dueDate).toLocaleDateString()}
+          </span>
+        )}
+      </div>
+    </Link>
+  );
+}
+
+function PaymentRow({ entry, userId }: { entry: ContributionHistoryEntry; userId?: string }) {
+  // contribution history = payments user made. Treat as "paid".
+  const received = false;
+  const bg = received ? "var(--bg-accent-muted)" : "var(--bg-surface-2)";
+  const fg = received ? "var(--green)" : "var(--text-secondary)";
+  const amountColor = received ? "var(--green)" : "var(--text-secondary)";
+  const sign = received ? "+" : "−";
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 12,
+        padding: "12px 16px",
+        borderBottom: "0.5px solid var(--border-subtle)",
+      }}
+    >
+      <div
+        style={{
+          width: 32,
+          height: 32,
+          borderRadius: "50%",
+          background: bg,
+          color: fg,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          flexShrink: 0,
+          fontSize: 12,
+          fontWeight: 600,
+        }}
+      >
+        {entry.round.group.name.slice(0, 1).toUpperCase()}
+      </div>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontSize: 12, fontWeight: 500, color: "var(--text-primary)" }}>
+          {entry.round.group.name} · Round {entry.round.roundNumber}
+        </div>
+        <div
+          style={{
+            fontSize: 10,
+            color: "var(--text-muted)",
+            fontFamily: "ui-monospace, monospace",
+            marginTop: 2,
+          }}
+        >
+          {entry.transactionRef ?? entry.paymentMethod}
+          {userId ? "" : ""}
+        </div>
+      </div>
+      <div style={{ textAlign: "right", fontSize: 13, fontWeight: 600, color: amountColor, fontVariantNumeric: "tabular-nums" }}>
+        {sign}
+        {formatAmount(entry.amount, entry.currency)}
+      </div>
+    </div>
+  );
+}
+
+export function DashboardPage() {
+  const { user } = useAuth();
+  const query = useQuery({
+    queryKey: ["member-dashboard"],
+    queryFn: getMemberDashboard,
+    refetchInterval: 30_000,
+  });
+
+  const data = query.data;
+  const activeGroups = data?.allGroups.filter((g) => g.status === "active" && g.currentRound) ?? [];
+  const nextGroup =
+    activeGroups
+      .filter((g) => g.currentRound && new Date(g.currentRound.dueDate).getTime() >= Date.now())
+      .sort(
+        (a, b) =>
+          new Date(a.currentRound!.dueDate).getTime() -
+          new Date(b.currentRound!.dueDate).getTime(),
+      )[0] ?? null;
+
+  const reliabilityScore = data?.reliability?.score ?? 0;
+  const firstName = (user?.displayName ?? "").split(" ")[0] || "there";
+
+  return (
+    <AppLayout>
+      <div style={{ fontSize: 18, fontWeight: 600, color: "var(--text-primary)", letterSpacing: "-0.01em" }}>
+        {greeting()}, {firstName}
+      </div>
+
+      {nextGroup ? (
+        <HeroCard group={nextGroup} />
+      ) : (
+        <div
+          style={{
+            background: "var(--bg-surface)",
+            border: "0.5px solid var(--border)",
+            borderRadius: "var(--radius-lg)",
+            padding: 20,
+          }}
+        >
+          <div style={LABEL}>Next payout</div>
+          <div style={{ fontSize: 16, color: "var(--text-secondary)", marginTop: 8 }}>
+            No active rounds yet.
+          </div>
+          <Link
+            to="/groups/new"
+            style={{
+              display: "inline-block",
+              marginTop: 14,
+              background: "var(--green)",
+              color: "var(--text-on-accent)",
+              fontWeight: 600,
+              fontSize: 11,
+              padding: "8px 14px",
+              borderRadius: 8,
+              textTransform: "uppercase",
+              letterSpacing: "0.04em",
+            }}
+          >
+            Start a group
+          </Link>
+        </div>
+      )}
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12 }}>
+        <MetricCard
+          label="Reliability score"
+          value={reliabilityScore.toFixed(0)}
+          trailing={<ReliabilityChip score={reliabilityScore} />}
+        />
+        <MetricCard label="Active groups" value={activeGroups.length} />
+        <MetricCard
+          label="Next due"
+          value={
+            nextGroup?.currentRound
+              ? new Date(nextGroup.currentRound.dueDate).toLocaleDateString(undefined, {
+                  month: "short",
+                  day: "numeric",
+                })
+              : "—"
+          }
+          trailing={nextGroup?.currentRound && <DueBadge iso={nextGroup.currentRound.dueDate} />}
+        />
+      </div>
+
+      {activeGroups.length > 0 && (
+        <>
+          <div style={{ ...LABEL, marginTop: 8 }}>Your groups</div>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))",
+              gap: 12,
+            }}
+          >
+            {activeGroups.map((g) => (
+              <GroupCard key={g.id} group={g} />
+            ))}
+          </div>
+        </>
+      )}
+
+      <div style={{ ...LABEL, marginTop: 8 }}>Recent payments</div>
+      <div
+        style={{
+          background: "var(--bg-surface)",
+          border: "0.5px solid var(--border)",
+          borderRadius: "var(--radius-md)",
+          overflow: "hidden",
+        }}
+      >
+        {query.isLoading ? (
+          <div style={{ padding: 24, color: "var(--text-muted)", fontSize: 12 }}>Loading…</div>
+        ) : (data?.contributionHistory ?? []).length === 0 ? (
+          <div style={{ padding: 24, color: "var(--text-muted)", fontSize: 12 }}>
+            No payments yet.
+          </div>
+        ) : (
+          (data?.contributionHistory ?? [])
+            .slice(0, 8)
+            .map((e) => <PaymentRow key={e.id} entry={e} userId={user?.id} />)
+        )}
+      </div>
+    </AppLayout>
   );
 }
