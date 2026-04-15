@@ -4,6 +4,14 @@
     "slug": "bamboo",
     "version": "0.1.0",
     "orientation": "portrait",
-    "platforms": ["ios", "android"]
+    "backgroundColor": "#111110",
+    "userInterfaceStyle": "dark",
+    "platforms": ["ios", "android"],
+    "ios": {
+      "backgroundColor": "#111110"
+    },
+    "android": {
+      "backgroundColor": "#111110"
+    }
   }
 }
