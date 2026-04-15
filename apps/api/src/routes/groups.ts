@@ -9,6 +9,11 @@ import {
   activateGroup,
   getGroupWithMembers,
 } from "../services/group.service.js";
+import {
+  getGroupLedger,
+  getGroupStatus,
+  LedgerAccessError,
+} from "../services/ledger.service.js";
 
 const router = Router();
 
@@ -16,10 +21,13 @@ router.use(authenticate);
 
 const createGroupSchema = z.object({
   name: z.string().min(2).max(100),
+  description: z.string().max(500).optional(),
   contributionAmount: z.number().positive(),
   currency: z.enum(["USD", "LRD"]),
   frequency: z.enum(["weekly", "biweekly", "monthly"]),
   maxMembers: z.number().int().min(2).max(20),
+  visibility: z.enum(["private", "public"]).optional(),
+  joinDeadline: z.string().datetime().optional(),
 });
 
 const inviteSchema = z.object({
@@ -112,6 +120,48 @@ router.post("/:id/activate", async (req, res, next) => {
     res.json({ data: result });
   } catch (err) {
     if (handleServiceError(err, res)) return;
+    next(err);
+  }
+});
+
+// ---- Transparency layer --------------------------------------------------
+
+const ledgerQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(500).optional(),
+  before: z.coerce.date().optional(),
+});
+
+function handleLedgerError(err: unknown, res: Response): boolean {
+  if (err instanceof LedgerAccessError) {
+    if (err.code === "not_found") {
+      res.status(404).json({ error: err.message, code: 404 });
+    } else {
+      res.status(403).json({ error: err.message, code: 403 });
+    }
+    return true;
+  }
+  return false;
+}
+
+router.get("/:id/ledger", async (req, res, next) => {
+  try {
+    const { id } = idParamSchema.parse(req.params);
+    const { limit, before } = ledgerQuerySchema.parse(req.query);
+    const entries = await getGroupLedger(id, req.user!.id, { limit, before });
+    res.json({ data: entries });
+  } catch (err) {
+    if (handleLedgerError(err, res)) return;
+    next(err);
+  }
+});
+
+router.get("/:id/status", async (req, res, next) => {
+  try {
+    const { id } = idParamSchema.parse(req.params);
+    const status = await getGroupStatus(id, req.user!.id);
+    res.json({ data: status });
+  } catch (err) {
+    if (handleLedgerError(err, res)) return;
     next(err);
   }
 });

@@ -1,12 +1,16 @@
 import { prisma } from "../lib/prisma.js";
+import { recordLedgerEntry } from "./ledger.service.js";
 import type { Currency, GroupFrequency, Prisma } from "@prisma/client";
 
 interface CreateGroupInput {
   name: string;
+  description?: string;
   contributionAmount: number;
   currency: Currency;
   frequency: GroupFrequency;
   maxMembers: number;
+  visibility?: "private" | "public";
+  joinDeadline?: string;
 }
 
 function frequencyToDays(frequency: GroupFrequency): number {
@@ -38,12 +42,15 @@ export async function createGroup(adminId: string, data: CreateGroupInput) {
     const group = await tx.susuGroup.create({
       data: {
         name: data.name,
+        description: data.description,
         adminId,
         contributionAmount: data.contributionAmount,
         currency: data.currency,
         frequency: data.frequency,
         maxMembers: data.maxMembers,
         status: "forming",
+        visibility: data.visibility ?? "private",
+        joinDeadline: data.joinDeadline ? new Date(data.joinDeadline) : null,
       },
     });
     await writeAudit(tx, adminId, "group.create", "SusuGroup", group.id, {
@@ -158,6 +165,17 @@ export async function assignPayoutPositions(
     await writeAudit(tx, adminId, "group.assign_positions", "SusuGroup", groupId, {
       orderedUserIds,
     });
+
+    // Transparency ledger — every reshuffle is visible to all members.
+    await recordLedgerEntry(
+      {
+        groupId,
+        memberId: adminId,
+        actionType: "slot_swap",
+        metadata: { orderedUserIds },
+      },
+      tx,
+    );
 
     return tx.groupMember.findMany({
       where: { groupId },

@@ -50,7 +50,91 @@ enum PaymentMethod {
 enum ContributionStatus {
   pending
   confirmed
+  paid_out
+}
+
+enum HardshipRequestStatus {
+  open
+  acknowledged
+  closed
+}
+
+enum NotificationChannel {
+  sms
+  push
+  whatsapp
+}
+
+enum NotificationKind {
+  reminder_72h
+  reminder_24h
+  reminder_dueday
+  late_flagged
+  late_broadcast
+}
+
+enum NotificationDeliveryStatus {
+  queued
+  sent
   failed
+}
+
+enum LedgerActionType {
+  contribution_received
+  payout_sent
+  reminder_triggered
+  slot_swap
+  round_started
+  round_completed
+}
+
+/**
+ * Append-only ledger. Rows are the transparency feed shown to every member
+ * of a group. The DB blocks UPDATE and DELETE on this table via triggers.
+ */
+model LedgerEntry {
+  id           String           @id @default(uuid()) @db.Uuid
+  groupId      String           @db.Uuid
+  memberId     String?          @db.Uuid
+  actionType   LedgerActionType
+  amount       Decimal?         @db.Decimal(12, 2)
+  currency     Currency?
+  roundNumber  Int?
+  mobileRef    String?
+  metadata     Json             @default("{}")
+  timestamp    DateTime         @default(now())
+
+  group  SusuGroup @relation(fields: [groupId], references: [id])
+  member User?     @relation("LedgerMember", fields: [memberId], references: [id])
+
+  @@index([groupId, timestamp])
+  @@index([groupId, actionType])
+  @@index([groupId, roundNumber])
+  @@map("ledger_entries")
+}
+
+model Notification {
+  id             String                      @id @default(uuid()) @db.Uuid
+  userId         String                      @db.Uuid
+  groupId        String?                     @db.Uuid
+  roundId        String?                     @db.Uuid
+  contributionId String?                     @db.Uuid
+  kind           NotificationKind
+  channel        NotificationChannel         @default(sms)
+  deliveryStatus NotificationDeliveryStatus  @default(queued)
+  message        String
+  errorMessage   String?
+  sentAt         DateTime?
+  createdAt      DateTime                    @default(now())
+
+  user  User       @relation(fields: [userId], references: [id])
+  group SusuGroup? @relation(fields: [groupId], references: [id])
+  round SusuRound? @relation(fields: [roundId], references: [id])
+
+  @@unique([userId, roundId, kind], name: "unique_per_user_round_kind")
+  @@index([kind, createdAt])
+  @@index([deliveryStatus])
+  @@map("notifications")
 }
 
 model User {
@@ -63,31 +147,46 @@ model User {
   lonestarNumber      String?
   createdAt           DateTime            @default(now())
 
-  adminOfGroups  SusuGroup[]    @relation("GroupAdmin")
-  memberships    GroupMember[]
-  roundsReceived SusuRound[]    @relation("RoundRecipient")
-  contributions  Contribution[]
-  auditLogs      AuditLog[]
+  adminOfGroups       SusuGroup[]        @relation("GroupAdmin")
+  memberships         GroupMember[]
+  roundsReceived      SusuRound[]        @relation("RoundRecipient")
+  contributions       Contribution[]
+  auditLogs           AuditLog[]
+  hardshipRequests    HardshipRequest[]  @relation("HardshipRequester")
+  hardshipReviews     HardshipRequest[]  @relation("HardshipReviewer")
+  notifications       Notification[]
+  ledgerEntries       LedgerEntry[]      @relation("LedgerMember")
 
   @@map("users")
 }
 
 model SusuGroup {
-  id                 String         @id @default(uuid()) @db.Uuid
+  id                 String           @id @default(uuid()) @db.Uuid
   name               String
-  adminId            String         @db.Uuid
-  contributionAmount Decimal        @db.Decimal(12, 2)
-  currency           Currency       @default(USD)
-  frequency          GroupFrequency @default(monthly)
+  description        String?
+  adminId            String           @db.Uuid
+  contributionAmount Decimal          @db.Decimal(12, 2)
+  currency           Currency         @default(USD)
+  frequency          GroupFrequency   @default(monthly)
   maxMembers         Int
-  status             GroupStatus    @default(forming)
-  createdAt          DateTime       @default(now())
+  status             GroupStatus      @default(forming)
+  visibility         GroupVisibility  @default(private)
+  joinDeadline       DateTime?
+  createdAt          DateTime         @default(now())
 
-  admin   User          @relation("GroupAdmin", fields: [adminId], references: [id])
-  members GroupMember[]
-  rounds  SusuRound[]
+  admin            User              @relation("GroupAdmin", fields: [adminId], references: [id])
+  members          GroupMember[]
+  rounds           SusuRound[]
+  hardshipRequests HardshipRequest[]
+  notifications    Notification[]
+  ledgerEntries    LedgerEntry[]
 
   @@map("susu_groups")
+}
+
+enum GroupVisibility {
+  private
+  public
 }
 
 model GroupMember {
@@ -119,6 +218,7 @@ model SusuRound {
   group         SusuGroup      @relation(fields: [groupId], references: [id])
   recipient     User           @relation("RoundRecipient", fields: [recipientId], references: [id])
   contributions Contribution[]
+  notifications Notification[]
 
   @@unique([groupId, roundNumber])
   @@map("susu_rounds")
@@ -133,12 +233,38 @@ model Contribution {
   paymentMethod  PaymentMethod      @default(orange)
   transactionRef String?
   status         ContributionStatus @default(pending)
+  locked         Boolean            @default(false)
   paidAt         DateTime?
+  confirmedAt    DateTime?
+  paidOutAt      DateTime?
 
   round       SusuRound @relation(fields: [roundId], references: [id])
   contributor User      @relation(fields: [contributorId], references: [id])
 
+  @@index([status])
   @@map("contributions")
+}
+
+model HardshipRequest {
+  id         String                @id @default(uuid()) @db.Uuid
+  userId     String                @db.Uuid
+  groupId    String?               @db.Uuid
+  category   String
+  reason     String
+  status     HardshipRequestStatus @default(open)
+  reviewerId String?               @db.Uuid
+  reviewNote String?
+  createdAt  DateTime              @default(now())
+  updatedAt  DateTime              @default(now()) @updatedAt
+
+  user     User       @relation("HardshipRequester", fields: [userId], references: [id])
+  reviewer User?      @relation("HardshipReviewer", fields: [reviewerId], references: [id])
+  group    SusuGroup? @relation(fields: [groupId], references: [id])
+
+  @@index([userId])
+  @@index([groupId])
+  @@index([status])
+  @@map("hardship_requests")
 }
 
 model ExchangeRate {

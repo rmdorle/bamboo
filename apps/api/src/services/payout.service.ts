@@ -1,0 +1,339 @@
+import { prisma } from "../lib/prisma.js";
+import {
+  initiateDisbursement,
+  DisbursementUnavailable,
+  type DisbursementProvider,
+} from "./disbursement.service.js";
+import { sendBulkPush } from "./notification.service.js";
+import { recordLedgerEntry } from "./ledger.service.js";
+
+const SYSTEM_ACTOR_ID = "00000000-0000-0000-0000-000000000000";
+
+export class PayoutAssertionError extends Error {
+  constructor(
+    message: string,
+    public code:
+      | "group_not_found"
+      | "round_not_found"
+      | "round_mismatch"
+      | "group_inactive"
+      | "not_all_members_confirmed"
+      | "recipient_position_mismatch"
+      | "recipient_missing_wallet"
+      | "amount_mismatch"
+      | "already_paid_out",
+  ) {
+    super(message);
+    this.name = "PayoutAssertionError";
+  }
+}
+
+export interface DisbursePayoutResult {
+  groupId: string;
+  roundId: string;
+  roundNumber: number;
+  recipientId: string;
+  amount: string;
+  provider: DisbursementProvider;
+  confirmationRef: string;
+  notifiedMemberIds: string[];
+}
+
+/**
+ * disburse_payout(group_id, round_number) — the one and only payout path.
+ *
+ *   No HTTP route reaches this function. It is imported by the webhook
+ *   pipeline and (eventually) an internal scheduler. Calling conventions:
+ *
+ *     - Both IDs are required; the function re-checks that the round number
+ *       belongs to the given group (no cross-group payouts).
+ *     - All DB state transitions happen inside the transaction; after commit
+ *       we run the provider dispatch + push notifications, then write a
+ *       final audit entry stamped with the provider's confirmation ref.
+ *
+ * Guard clauses fail fast with PayoutAssertionError so callers can map each
+ * failure to a deterministic HTTP code or retry policy.
+ */
+export async function runPayoutEngine(input: {
+  groupId: string;
+  roundNumber: number;
+}): Promise<DisbursePayoutResult> {
+  const { groupId, roundNumber } = input;
+
+  // -- 1. Pre-flight guards (read-only; the real state change is atomic below)
+  const group = await prisma.susuGroup.findUnique({
+    where: { id: groupId },
+    include: {
+      members: { where: { status: "active" } },
+      rounds: { where: { roundNumber } },
+    },
+  });
+  if (!group) {
+    throw new PayoutAssertionError(`Group ${groupId} not found`, "group_not_found");
+  }
+  if (group.status !== "active") {
+    throw new PayoutAssertionError(
+      `Group ${groupId} is not active (status=${group.status})`,
+      "group_inactive",
+    );
+  }
+
+  const round = group.rounds[0];
+  if (!round) {
+    throw new PayoutAssertionError(
+      `Round ${roundNumber} not found for group ${groupId}`,
+      "round_not_found",
+    );
+  }
+  if (round.roundNumber !== roundNumber) {
+    throw new PayoutAssertionError(
+      `Round number mismatch (asked ${roundNumber}, got ${round.roundNumber})`,
+      "round_mismatch",
+    );
+  }
+  if (round.status === "completed") {
+    throw new PayoutAssertionError(
+      `Round ${roundNumber} for group ${groupId} is already paid out`,
+      "already_paid_out",
+    );
+  }
+
+  // -- 2. Verify every active member has a confirmed contribution for this round
+  const memberCount = group.members.length;
+  const confirmedCount = await prisma.contribution.count({
+    where: {
+      roundId: round.id,
+      status: { in: ["confirmed", "paid_out"] },
+    },
+  });
+  if (confirmedCount < memberCount) {
+    throw new PayoutAssertionError(
+      `Not all members have paid (${confirmedCount}/${memberCount})`,
+      "not_all_members_confirmed",
+    );
+  }
+
+  // -- 3. Identify recipient by payout_position matching current round number
+  const recipientMembership = group.members.find((m) => m.payoutPosition === roundNumber);
+  if (!recipientMembership) {
+    throw new PayoutAssertionError(
+      `No active member occupies payout_position ${roundNumber} in group ${groupId}`,
+      "recipient_position_mismatch",
+    );
+  }
+  // Cross-check against the round's stored recipient (set when the group was activated)
+  if (recipientMembership.userId !== round.recipientId) {
+    throw new PayoutAssertionError(
+      `Recipient mismatch: position ${roundNumber} points at ${recipientMembership.userId} but round has ${round.recipientId}`,
+      "recipient_position_mismatch",
+    );
+  }
+
+  const recipient = await prisma.user.findUnique({
+    where: { id: recipientMembership.userId },
+  });
+  if (!recipient) {
+    throw new PayoutAssertionError(
+      `Recipient ${recipientMembership.userId} not found`,
+      "recipient_position_mismatch",
+    );
+  }
+
+  // -- 4. Amount = contribution_amount × total_members
+  const perMember = Number(group.contributionAmount);
+  const totalMembers = group.maxMembers;
+  const expectedTotal = perMember * totalMembers;
+  const roundExpected = Number(round.totalExpected);
+  if (Math.abs(expectedTotal - roundExpected) > 0.001) {
+    throw new PayoutAssertionError(
+      `Amount mismatch: computed ${expectedTotal} but round recorded ${roundExpected}`,
+      "amount_mismatch",
+    );
+  }
+
+  // -- 5. Resolve recipient's mobile-money rails
+  const provider: DisbursementProvider =
+    recipient.mobileMoneyProvider === "lonestar" ? "mtn" : "orange";
+  const recipientMsisdn =
+    provider === "mtn"
+      ? recipient.lonestarNumber ?? recipient.phoneNumber
+      : recipient.orangeMoneyNumber ?? recipient.phoneNumber;
+  if (!recipientMsisdn) {
+    throw new PayoutAssertionError(
+      `Recipient ${recipient.id} has no registered ${provider} wallet`,
+      "recipient_missing_wallet",
+    );
+  }
+
+  // -- 6-8. State change via the DB function disburse_payout(group_id, round_number).
+  //         The function itself re-asserts all-members-paid, flips confirmed →
+  //         paid_out under the lock trigger, marks the round completed, and
+  //         advances the group's round pointer (activates next pending round,
+  //         or completes the group). Returns (round_id, recipient_id, amount).
+  let dbResult: { round_id: string; recipient_id: string; amount: string };
+  try {
+    const rows = await prisma.$queryRaw<
+      Array<{ round_id: string; recipient_id: string; amount: string }>
+    >`SELECT * FROM disburse_payout(${groupId}::uuid, ${roundNumber}::int)`;
+    const row = rows[0];
+    if (!row) {
+      throw new PayoutAssertionError(
+        "disburse_payout returned no rows",
+        "round_not_found",
+      );
+    }
+    dbResult = row;
+  } catch (err) {
+    const msg = (err as Error).message ?? "";
+    if (msg.toLowerCase().includes("not all members paid")) {
+      throw new PayoutAssertionError(msg, "not_all_members_confirmed");
+    }
+    if (msg.toLowerCase().includes("already completed")) {
+      throw new PayoutAssertionError(msg, "already_paid_out");
+    }
+    throw err;
+  }
+
+  if (dbResult.recipient_id !== recipient.id) {
+    // Paranoid check: the DB function and the service must agree on the recipient.
+    throw new PayoutAssertionError(
+      `DB disburse_payout returned recipient ${dbResult.recipient_id}, expected ${recipient.id}`,
+      "recipient_position_mismatch",
+    );
+  }
+
+  // Audit intent BEFORE calling the provider so the trail survives even a crash
+  // mid-dispatch.
+  await prisma.auditLog.create({
+    data: {
+      actorId: SYSTEM_ACTOR_ID,
+      action: "payout.disbursement_initiating",
+      entityType: "SusuRound",
+      entityId: dbResult.round_id,
+      metadata: {
+        groupId,
+        roundNumber,
+        recipientId: recipient.id,
+        amount: expectedTotal,
+        provider,
+      },
+    },
+  });
+
+  // -- 5 (continued): actually kick off the provider transfer
+  let providerResult;
+  try {
+    providerResult = await initiateDisbursement({
+      provider,
+      recipientMsisdn,
+      amount: expectedTotal,
+      currency: group.currency,
+      externalRef: `payout:${dbResult.round_id}`,
+    });
+  } catch (err) {
+    const reason =
+      err instanceof DisbursementUnavailable
+        ? `provider_unavailable:${err.provider}`
+        : (err as Error).message;
+    await prisma.auditLog.create({
+      data: {
+        actorId: SYSTEM_ACTOR_ID,
+        action: "payout.disbursement_failed",
+        entityType: "SusuRound",
+        entityId: dbResult.round_id,
+        metadata: {
+          groupId,
+          roundNumber,
+          recipientId: recipient.id,
+          amount: expectedTotal,
+          provider,
+          reason,
+        },
+      },
+    });
+    throw err;
+  }
+
+  // -- 6. Audit the successful disbursement with the provider's confirmation ref
+  await prisma.auditLog.create({
+    data: {
+      actorId: SYSTEM_ACTOR_ID,
+      action: "payout.disbursed",
+      entityType: "SusuRound",
+      entityId: dbResult.round_id,
+      metadata: {
+        groupId,
+        roundNumber,
+        recipientId: recipient.id,
+        amount: expectedTotal,
+        currency: group.currency,
+        provider,
+        confirmationRef: providerResult.confirmationRef,
+      },
+    },
+  });
+
+  // Transparency ledger: every member of the group sees this row.
+  await recordLedgerEntry({
+    groupId,
+    memberId: recipient.id,
+    actionType: "payout_sent",
+    amount: expectedTotal,
+    currency: group.currency,
+    roundNumber,
+    mobileRef: providerResult.confirmationRef,
+    metadata: { provider, recipientPhone: recipientMsisdn },
+  });
+
+  // -- 9. Notify every group member. Use the freshly-fetched active members so
+  //       this is resilient to the round advancing mid-function.
+  const recipientName = recipient.displayName ?? recipient.phoneNumber;
+  const notifications = group.members.map((m) => ({
+    userId: m.userId,
+    title: `Round ${roundNumber} payout`,
+    body:
+      m.userId === recipient.id
+        ? `You received ${formatAmount(expectedTotal, group.currency)} from ${group.name}.`
+        : `${recipientName} received ${formatAmount(expectedTotal, group.currency)} from ${group.name}.`,
+    data: {
+      groupId,
+      roundId: dbResult.round_id,
+      roundNumber: String(roundNumber),
+      recipientId: recipient.id,
+    },
+  }));
+  const deliveries = await sendBulkPush(notifications);
+  const notifiedMemberIds = deliveries.filter((d) => d.delivered).map((d) => d.userId);
+
+  await prisma.auditLog.create({
+    data: {
+      actorId: SYSTEM_ACTOR_ID,
+      action: "payout.members_notified",
+      entityType: "SusuRound",
+      entityId: dbResult.round_id,
+      metadata: {
+        groupId,
+        roundNumber,
+        recipientId: recipient.id,
+        totalNotified: notifiedMemberIds.length,
+        totalAttempted: notifications.length,
+      },
+    },
+  });
+
+  return {
+    groupId,
+    roundId: dbResult.round_id,
+    roundNumber,
+    recipientId: recipient.id,
+    amount: expectedTotal.toFixed(2),
+    provider,
+    confirmationRef: providerResult.confirmationRef,
+    notifiedMemberIds,
+  };
+}
+
+function formatAmount(n: number, currency: string) {
+  const symbol = currency === "USD" ? "$" : currency === "LRD" ? "L$" : "";
+  return `${symbol}${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+}

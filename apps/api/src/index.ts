@@ -1,13 +1,14 @@
 import express from "express";
 import cors from "cors";
 import apiRouter from "./routes/index.js";
+import webhooksRouter from "./routes/webhooks.js";
 import { errorHandler } from "./middleware/errorHandler.js";
+import { startJobs } from "./jobs/index.js";
 
 const app = express();
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3001;
 
 app.use(cors({ origin: "http://localhost:5173" }));
-app.use(express.json());
 
 // Request logger
 app.use((req, _res, next) => {
@@ -15,10 +16,17 @@ app.use((req, _res, next) => {
   next();
 });
 
+// Webhooks mount BEFORE express.json() — the handlers need the raw bytes for
+// HMAC signature verification. The webhook router attaches its own raw parser.
+app.use("/api/v1/webhooks", webhooksRouter);
+
+app.use(express.json());
+
 app.use("/api/v1", apiRouter);
 
 app.use(errorHandler);
 
 app.listen(PORT, () => {
   console.log(`Bamboo API running on port ${PORT}`);
+  startJobs();
 });
