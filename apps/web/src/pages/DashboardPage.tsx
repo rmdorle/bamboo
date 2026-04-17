@@ -3,7 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../features/auth/useAuth";
 import { getMemberDashboard } from "../features/dashboard/api";
 import { AppLayout } from "../layouts/AppLayout";
+import { CircleScoreBadge } from "../components/CircleScoreBadge";
 import type { DashboardGroup, ContributionHistoryEntry } from "../features/dashboard/types";
+import type { CircleScoreSummary } from "../components/CircleScoreBadge";
 
 function greeting() {
   const h = new Date().getHours();
@@ -38,38 +40,12 @@ const LABEL: React.CSSProperties = {
   fontWeight: 500,
 };
 
-function reliabilityBucket(score: number): "great" | "good" | "fair" | "poor" {
-  if (score >= 90) return "great";
-  if (score >= 75) return "good";
-  if (score >= 50) return "fair";
-  return "poor";
-}
-
-function ReliabilityChip({ score }: { score: number }) {
-  const bucket = reliabilityBucket(score);
-  const palette: Record<string, { bg: string; fg: string; label: string }> = {
-    great: { bg: "#0d2b1e", fg: "var(--green)", label: "Great" },
-    good: { bg: "#0d2b1e", fg: "var(--green)", label: "Good" },
-    fair: { bg: "rgba(239,159,39,0.12)", fg: "var(--amber)", label: "Fair" },
-    poor: { bg: "rgba(226,75,74,0.12)", fg: "var(--red)", label: "Poor" },
-  };
-  const p = palette[bucket];
+function CircleScoreChip({ summary }: { summary: CircleScoreSummary }) {
   return (
-    <span
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        padding: "3px 8px",
-        borderRadius: 999,
-        background: p.bg,
-        color: p.fg,
-        fontSize: 10,
-        fontWeight: 600,
-        letterSpacing: "0.02em",
-      }}
-    >
-      {p.label}
-    </span>
+    <CircleScoreBadge
+      summary={summary}
+      variant="compact"
+    />
   );
 }
 
@@ -150,13 +126,15 @@ function MetricCard({
   label,
   value,
   trailing,
+  href,
 }: {
   label: string;
   value: React.ReactNode;
   trailing?: React.ReactNode;
+  href?: string;
 }) {
-  return (
-    <div style={CARD}>
+  const body = (
+    <>
       <div style={LABEL}>{label}</div>
       <div
         style={{
@@ -172,8 +150,31 @@ function MetricCard({
         </div>
         {trailing}
       </div>
-    </div>
+    </>
   );
+  if (href) {
+    return (
+      <a
+        href={href}
+        style={{
+          ...CARD,
+          display: "block",
+          textDecoration: "none",
+          cursor: "pointer",
+          transition: "border-color 120ms ease, background 120ms ease",
+        }}
+        onMouseEnter={(e) => {
+          (e.currentTarget as HTMLAnchorElement).style.borderColor = "rgba(0,194,122,0.4)";
+        }}
+        onMouseLeave={(e) => {
+          (e.currentTarget as HTMLAnchorElement).style.borderColor = "var(--border)";
+        }}
+      >
+        {body}
+      </a>
+    );
+  }
+  return <div style={CARD}>{body}</div>;
 }
 
 function DueBadge({ iso }: { iso: string }) {
@@ -322,7 +323,7 @@ export function DashboardPage() {
           new Date(b.currentRound!.dueDate).getTime(),
       )[0] ?? null;
 
-  const reliabilityScore = data?.reliability?.score ?? 0;
+  const circleScore = data?.circleScore ?? { tier: "silver" as const, score: undefined };
   const firstName = (user?.displayName ?? "").split(" ")[0] || "there";
 
   return (
@@ -368,11 +369,15 @@ export function DashboardPage() {
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12 }}>
         <MetricCard
-          label="Reliability score"
-          value={reliabilityScore.toFixed(0)}
-          trailing={<ReliabilityChip score={reliabilityScore} />}
+          label="Circle Score"
+          value={<CircleScoreChip summary={circleScore} />}
+          href="/trust"
         />
-        <MetricCard label="Active groups" value={activeGroups.length} />
+        <MetricCard
+          label="Active groups"
+          value={activeGroups.length}
+          href="#your-groups"
+        />
         <MetricCard
           label="Next due"
           value={
@@ -389,7 +394,9 @@ export function DashboardPage() {
 
       {activeGroups.length > 0 && (
         <>
-          <div style={{ ...LABEL, marginTop: 8 }}>Your groups</div>
+          <div id="your-groups" style={{ ...LABEL, marginTop: 8, scrollMarginTop: 16 }}>
+            Active groups
+          </div>
           <div
             style={{
               display: "grid",

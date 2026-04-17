@@ -53,10 +53,25 @@ function StatusPill({ status }: { status: LedgerContributionStatus }) {
       icon: <CheckCircle size={12} weight="fill" />,
       classes: "bg-emerald-50 text-emerald-700 border-emerald-100",
     },
+    paid_out: {
+      label: "Paid out",
+      icon: <CheckCircle size={12} weight="fill" />,
+      classes: "bg-emerald-50 text-emerald-700 border-emerald-100",
+    },
     pending: {
       label: "Pending",
       icon: <Clock size={12} weight="regular" />,
       classes: "bg-amber-50 text-amber-800 border-amber-100",
+    },
+    missed: {
+      label: "Missed",
+      icon: <Circle size={10} weight="regular" />,
+      classes: "bg-rose-50 text-rose-700 border-rose-100",
+    },
+    cured: {
+      label: "Late paid",
+      icon: <CheckCircle size={12} weight="fill" />,
+      classes: "bg-teal-50 text-teal-700 border-teal-100",
     },
     missing: {
       label: "Missing",
@@ -70,6 +85,7 @@ function StatusPill({ status }: { status: LedgerContributionStatus }) {
     },
   }[status];
 
+  if (!config) return null;
   return (
     <span
       className={cn(

@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import apiRouter from "./routes/index.js";
 import webhooksRouter from "./routes/webhooks.js";
+import ussdRouter from "./routes/ussd.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { startJobs } from "./jobs/index.js";
 
@@ -19,6 +20,9 @@ app.use((req, _res, next) => {
 // Webhooks mount BEFORE express.json() — the handlers need the raw bytes for
 // HMAC signature verification. The webhook router attaches its own raw parser.
 app.use("/api/v1/webhooks", webhooksRouter);
+
+// USSD router handles its own urlencoded body parser — mount outside json().
+app.use("/api/v1/ussd", ussdRouter);
 
 app.use(express.json());
 

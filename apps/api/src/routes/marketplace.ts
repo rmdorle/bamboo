@@ -1,6 +1,7 @@
 import { Response, Router } from "express";
 import { z } from "zod";
 import { authenticate } from "../middleware/authenticate.js";
+import { requireKycApproved } from "../middleware/requireKyc.js";
 import { listOpenGroups, joinOpenGroup } from "../services/marketplace.service.js";
 
 const router = Router();
@@ -38,7 +39,7 @@ router.get("/groups", async (req, res, next) => {
   }
 });
 
-router.post("/groups/:id/join", async (req, res, next) => {
+router.post("/groups/:id/join", requireKycApproved, async (req, res, next) => {
   try {
     const { id } = idParamSchema.parse(req.params);
     const result = await joinOpenGroup(req.user!.id, id);

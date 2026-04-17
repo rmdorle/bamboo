@@ -1,3 +1,14 @@
+/**
+ * @deprecated This module is superseded by the Circle Score system.
+ *
+ * Use `computeAndPersistScore` from
+ * `../services/circleScore/circleScore.service.js` for all new score work,
+ * and `fetchReducedViewData` / `getCircleScoreSummaries` in
+ * `../services/circleScore/repository.js` for lightweight peer lookups.
+ *
+ * This file is kept only for backwards compatibility with any call sites not
+ * yet migrated.  It will be removed in a future cleanup pass.
+ */
 import { prisma } from "../lib/prisma.js";
 import { Prisma } from "@prisma/client";
 

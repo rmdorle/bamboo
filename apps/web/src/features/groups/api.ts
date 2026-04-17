@@ -10,6 +10,8 @@ export interface CreateGroupPayload {
   maxMembers: number;
   visibility?: "private" | "public";
   joinDeadline?: string;
+  recurring?: boolean;
+  durationMonths?: number;
 }
 
 export async function createGroup(payload: CreateGroupPayload) {
@@ -42,4 +44,16 @@ export async function updatePositions(
 export async function activateGroup(groupId: string) {
   const res = await api.post(`/groups/${groupId}/activate`);
   return res.data.data;
+}
+
+export async function removeMember(groupId: string, userId: string) {
+  const res = await api.delete(`/groups/${groupId}/members/${userId}`);
+  return res.data.data as { removed: true; position: number };
+}
+
+export async function replaceMember(groupId: string, userId: string, phoneNumber: string) {
+  const res = await api.post(`/groups/${groupId}/members/${userId}/replace`, {
+    phoneNumber,
+  });
+  return res.data.data as { member: GroupMemberSummary };
 }

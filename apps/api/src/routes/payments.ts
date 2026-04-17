@@ -1,6 +1,7 @@
 import { Response, Router } from "express";
 import { z } from "zod";
 import { authenticate } from "../middleware/authenticate.js";
+import { requireKycApproved } from "../middleware/requireKyc.js";
 import {
   ProviderUnavailable,
   initiateLonestar,
@@ -47,7 +48,7 @@ function handleServiceError(err: unknown, res: Response): boolean {
   return false;
 }
 
-router.post("/initiate", async (req, res, next) => {
+router.post("/initiate", requireKycApproved, async (req, res, next) => {
   try {
     const { roundId, paymentMethod, amount } = initiateSchema.parse(req.body);
     const ctx = { roundId, contributorId: req.user!.id, amount };

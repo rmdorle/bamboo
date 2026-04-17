@@ -9,6 +9,8 @@ import { RoundPage } from "./pages/RoundPage";
 import { AdminDashboardPage } from "./pages/AdminDashboardPage";
 import { SusuDashboardPage } from "./pages/SusuDashboardPage";
 import { MarketplacePage } from "./pages/MarketplacePage";
+import { PaymentsPage } from "./pages/PaymentsPage";
+import { TrustScorePage } from "./pages/TrustScorePage";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -35,6 +37,23 @@ function App() {
                 </ProtectedRoute>
               }
             />
+            <Route
+              path="/payments"
+              element={
+                <ProtectedRoute>
+                  <PaymentsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/trust"
+              element={
+                <ProtectedRoute>
+                  <TrustScorePage />
+                </ProtectedRoute>
+              }
+            />
+            <Route path="/reliability" element={<Navigate to="/trust" replace />} />
             <Route
               path="/dashboard"
               element={

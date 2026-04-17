@@ -6,6 +6,31 @@ import prettier from "eslint-config-prettier";
 export default [
   js.configs.recommended,
   {
+    // Provide Node.js globals for API/server-side TypeScript files
+    files: ["apps/api/**/*.ts"],
+    languageOptions: {
+      globals: {
+        process: "readonly",
+        __dirname: "readonly",
+        __filename: "readonly",
+        Buffer: "readonly",
+        console: "readonly",
+        setTimeout: "readonly",
+        clearTimeout: "readonly",
+        setInterval: "readonly",
+        clearInterval: "readonly",
+        setImmediate: "readonly",
+        clearImmediate: "readonly",
+        global: "readonly",
+        URL: "readonly",
+        URLSearchParams: "readonly",
+        require: "readonly",
+        module: "readonly",
+        exports: "readonly",
+      },
+    },
+  },
+  {
     files: ["**/*.{ts,tsx}"],
     languageOptions: {
       parser: tsParser,

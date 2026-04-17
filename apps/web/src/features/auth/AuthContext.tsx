@@ -23,6 +23,16 @@ export interface AuthContextValue {
 
 export const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
+function getOrCreateDeviceId(): string {
+  const key = "bamboo_device_id";
+  let id = localStorage.getItem(key);
+  if (!id) {
+    id = `web-${crypto.randomUUID()}`;
+    localStorage.setItem(key, id);
+  }
+  return id;
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_KEY));
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -59,10 +69,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const verifyOTP = useCallback(async (phoneNumber: string, code: string) => {
-    const res = await api.post("/auth/verify-otp", { phoneNumber, code });
-    const { token: newToken, user: newUser, isNew } = res.data.data;
-    localStorage.setItem(TOKEN_KEY, newToken);
-    setToken(newToken);
+    const deviceId = getOrCreateDeviceId();
+    const res = await api.post("/auth/verify-otp", { phoneNumber, code, deviceId });
+    const { accessToken, refreshToken, user: newUser, isNew } = res.data.data;
+    localStorage.setItem(TOKEN_KEY, accessToken);
+    if (refreshToken) localStorage.setItem("bamboo_refresh", refreshToken);
+    setToken(accessToken);
     setUser(newUser);
     return { isNew };
   }, []);

@@ -7,7 +7,7 @@ import {
 import { sendBulkPush } from "./notification.service.js";
 import { recordLedgerEntry } from "./ledger.service.js";
 
-const SYSTEM_ACTOR_ID = "00000000-0000-0000-0000-000000000000";
+// Payout engine writes audit rows with a null actor — these are system events.
 
 export class PayoutAssertionError extends Error {
   constructor(
@@ -206,7 +206,7 @@ export async function runPayoutEngine(input: {
   // mid-dispatch.
   await prisma.auditLog.create({
     data: {
-      actorId: SYSTEM_ACTOR_ID,
+      actorId: null,
       action: "payout.disbursement_initiating",
       entityType: "SusuRound",
       entityId: dbResult.round_id,
@@ -237,7 +237,7 @@ export async function runPayoutEngine(input: {
         : (err as Error).message;
     await prisma.auditLog.create({
       data: {
-        actorId: SYSTEM_ACTOR_ID,
+        actorId: null,
         action: "payout.disbursement_failed",
         entityType: "SusuRound",
         entityId: dbResult.round_id,
@@ -257,7 +257,7 @@ export async function runPayoutEngine(input: {
   // -- 6. Audit the successful disbursement with the provider's confirmation ref
   await prisma.auditLog.create({
     data: {
-      actorId: SYSTEM_ACTOR_ID,
+      actorId: null,
       action: "payout.disbursed",
       entityType: "SusuRound",
       entityId: dbResult.round_id,
@@ -285,6 +285,38 @@ export async function runPayoutEngine(input: {
     metadata: { provider, recipientPhone: recipientMsisdn },
   });
 
+  // ---- Circle Score data writes ----
+  // These run outside the disburse_payout DB function since they're application-
+  // layer concerns that don't need to hold the row-lock the function acquired.
+  const now = new Date();
+  try {
+    await prisma.$transaction(async (tx) => {
+      // Mark recipient as having received a payout this round
+      await tx.groupMember.updateMany({
+        where: { groupId, userId: recipient.id, status: "active" },
+        data: { payoutReceivedAt: now },
+      });
+
+      // Increment cyclesCompleted for ALL active members in this group.
+      // The recipient increments the same as everyone else — they participated
+      // fully in this cycle.
+      await tx.groupMember.updateMany({
+        where: { groupId, status: "active" },
+        data: { cyclesCompleted: { increment: 1 } },
+      });
+
+      // firstCompletedCycleAt: only populate once (first cycle ever)
+      await tx.groupMember.updateMany({
+        where: { groupId, status: "active", firstCompletedCycleAt: null },
+        data: { firstCompletedCycleAt: now },
+      });
+    });
+  } catch (err) {
+    // Non-fatal: the payout already succeeded. Log and continue so callers
+    // are not blocked. The nightly backfill will repair any missing values.
+    console.error("[payout] Failed to write Circle Score fields after payout:", err);
+  }
+
   // -- 9. Notify every group member. Use the freshly-fetched active members so
   //       this is resilient to the round advancing mid-function.
   const recipientName = recipient.displayName ?? recipient.phoneNumber;
@@ -307,7 +339,7 @@ export async function runPayoutEngine(input: {
 
   await prisma.auditLog.create({
     data: {
-      actorId: SYSTEM_ACTOR_ID,
+      actorId: null,
       action: "payout.members_notified",
       entityType: "SusuRound",
       entityId: dbResult.round_id,

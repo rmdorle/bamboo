@@ -1,9 +1,12 @@
 import { Response, Router } from "express";
 import { z } from "zod";
 import { authenticate } from "../middleware/authenticate.js";
+import { requireKycApproved } from "../middleware/requireKyc.js";
 import {
   createGroup,
   inviteMember,
+  removeMember,
+  replaceMember,
   assignPayoutPositions,
   randomizePayoutPositions,
   activateGroup,
@@ -28,6 +31,8 @@ const createGroupSchema = z.object({
   maxMembers: z.number().int().min(2).max(20),
   visibility: z.enum(["private", "public"]).optional(),
   joinDeadline: z.string().datetime().optional(),
+  recurring: z.boolean().optional(),
+  durationMonths: z.number().int().min(1).max(6).optional(),
 });
 
 const inviteSchema = z.object({
@@ -40,6 +45,15 @@ const positionsSchema = z.object({
 });
 
 const idParamSchema = z.object({ id: z.string().uuid() });
+
+const memberParamSchema = z.object({
+  id: z.string().uuid(),
+  userId: z.string().uuid(),
+});
+
+const replaceMemberSchema = z.object({
+  phoneNumber: z.string().regex(/^\+[1-9]\d{7,14}$/, "Phone number must be E.164"),
+});
 
 function handleServiceError(err: unknown, res: Response): boolean {
   const message = (err as Error).message ?? "Unexpected error";
@@ -65,7 +79,7 @@ function handleServiceError(err: unknown, res: Response): boolean {
   return false;
 }
 
-router.post("/", async (req, res, next) => {
+router.post("/", requireKycApproved, async (req, res, next) => {
   try {
     const body = createGroupSchema.parse(req.body);
     const group = await createGroup(req.user!.id, body);
@@ -92,6 +106,29 @@ router.post("/:id/members", async (req, res, next) => {
     const { id } = idParamSchema.parse(req.params);
     const { phoneNumber } = inviteSchema.parse(req.body);
     const result = await inviteMember(id, req.user!.id, phoneNumber);
+    res.status(201).json({ data: result });
+  } catch (err) {
+    if (handleServiceError(err, res)) return;
+    next(err);
+  }
+});
+
+router.delete("/:id/members/:userId", async (req, res, next) => {
+  try {
+    const { id, userId } = memberParamSchema.parse(req.params);
+    const result = await removeMember(id, req.user!.id, userId);
+    res.json({ data: result });
+  } catch (err) {
+    if (handleServiceError(err, res)) return;
+    next(err);
+  }
+});
+
+router.post("/:id/members/:userId/replace", async (req, res, next) => {
+  try {
+    const { id, userId } = memberParamSchema.parse(req.params);
+    const { phoneNumber } = replaceMemberSchema.parse(req.body);
+    const result = await replaceMember(id, req.user!.id, userId, phoneNumber);
     res.status(201).json({ data: result });
   } catch (err) {
     if (handleServiceError(err, res)) return;

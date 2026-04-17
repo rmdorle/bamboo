@@ -1,12 +1,88 @@
 import { prisma } from "../lib/prisma.js";
-import {
-  getBulkReliability,
-  getMemberReliability,
-  logReliabilityView,
-  type MemberReliability,
-} from "./reliability.service.js";
 
 const STALE_RATE_MS = 25 * 60 * 60 * 1000;
+
+export interface CircleScoreSummary {
+  score: number;
+  tier: string;
+  onTimeRate: number;
+  cyclesCompleted: number;
+  /** Positive = improving, negative = declining, 0 = neutral (7-day delta). */
+  trendDirection: number;
+}
+
+/**
+ * Fetch a lightweight Circle Score summary for one or many users.
+ * Reads from User.currentScore (authoritative) + ScoreSnapshot (latest breakdown)
+ * + a 7-day ScoreEvent window for the trend.  No recomputation triggered.
+ */
+async function getCircleScoreSummaries(
+  userIds: string[],
+): Promise<Record<string, CircleScoreSummary>> {
+  if (userIds.length === 0) return {};
+
+  const cutoff7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+
+  const [users, snapshots, events] = await Promise.all([
+    prisma.user.findMany({
+      where: { id: { in: userIds } },
+      select: { id: true, currentScore: true, tier: true },
+    }),
+    prisma.scoreSnapshot.findMany({
+      where: { userId: { in: userIds } },
+      orderBy: { computedAt: "desc" },
+      distinct: ["userId"],
+      select: {
+        userId: true,
+        paymentBucket: true,
+        breakdown: true,
+      },
+    }),
+    prisma.scoreEvent.findMany({
+      where: { userId: { in: userIds }, timestamp: { gte: cutoff7d } },
+      select: { userId: true, delta: true },
+    }),
+  ]);
+
+  // Build lookup maps
+  const snapshotMap = new Map(snapshots.map((s) => [s.userId, s]));
+  const trendMap = new Map<string, number>();
+  for (const e of events) {
+    trendMap.set(e.userId, (trendMap.get(e.userId) ?? 0) + e.delta);
+  }
+
+  const result: Record<string, CircleScoreSummary> = {};
+  for (const user of users) {
+    const snap = snapshotMap.get(user.id);
+    const breakdown = snap?.breakdown as Record<string, unknown> | null;
+    const paymentInfo = breakdown?.paymentBehavior as Record<string, unknown> | null;
+    const subMetrics = paymentInfo?.subMetrics as Record<string, unknown> | null;
+    const onTimeRaw = subMetrics?.onTimeRate as { score?: number } | null;
+
+    // onTimeRate: read from snapshot breakdown if available, else derive from paymentBucket
+    const onTimeRate = onTimeRaw?.score != null
+      ? Math.round((onTimeRaw.score / 200) * 100) / 100
+      : snap?.paymentBucket != null
+        ? Math.round((snap.paymentBucket / 500) * 100) / 100
+        : 1;
+
+    // cyclesCompleted: sum across all active memberships
+    const membershipAgg = await prisma.groupMember.aggregate({
+      where: { userId: user.id },
+      _sum: { cyclesCompleted: true },
+    });
+
+    result[user.id] = {
+      score: user.currentScore,
+      tier: user.tier,
+      onTimeRate,
+      cyclesCompleted: membershipAgg._sum.cyclesCompleted ?? 0,
+      trendDirection: trendMap.get(user.id) ?? 0,
+    };
+  }
+
+  return result;
+}
 
 export async function getMemberDashboard(userId: string) {
   const memberships = await prisma.groupMember.findMany({
@@ -113,10 +189,17 @@ export async function getMemberDashboard(userId: string) {
     }),
   );
 
-  const reliability = await getMemberReliability(userId);
+  const scoreSummaries = await getCircleScoreSummaries([userId]);
+  const circleScore = scoreSummaries[userId] ?? {
+    score: 600,
+    tier: 'silver',
+    onTimeRate: 1,
+    cyclesCompleted: 0,
+    trendDirection: 0,
+  };
 
   return {
-    reliability,
+    circleScore,
     allGroups,
     nextDueDate,
     contributionHistory: contributionHistory.map((c) => ({
@@ -168,13 +251,7 @@ export async function getAdminDashboard(adminId: string, groupId: string) {
 
   const byUser = new Map(contributions.map((c) => [c.contributorId, c]));
   const memberUserIds = group.members.map((m) => m.userId);
-  const reliabilityByUser = await getBulkReliability(memberUserIds);
-  // Audit that the admin looked at each other member's reliability score.
-  await Promise.all(
-    memberUserIds
-      .filter((id) => id !== adminId)
-      .map((id) => logReliabilityView(adminId, id)),
-  );
+  const circleScoreByUser = await getCircleScoreSummaries(memberUserIds);
 
   const memberRoster = group.members.map((m) => {
     const c = byUser.get(m.userId);
@@ -189,7 +266,13 @@ export async function getAdminDashboard(adminId: string, groupId: string) {
       paidAt: c?.paidAt ?? null,
       paymentMethod: c?.paymentMethod ?? null,
       transactionRef: c?.transactionRef ?? null,
-      reliability: reliabilityByUser[m.userId] as MemberReliability,
+      circleScore: circleScoreByUser[m.userId] ?? {
+        score: 600,
+        tier: 'silver',
+        onTimeRate: 1,
+        cyclesCompleted: 0,
+        trendDirection: 0,
+      },
     };
   });
 

@@ -1,7 +1,7 @@
 import type { Currency, GroupMemberSummary } from "../groups/types";
 
 export type PaymentMethod = "orange" | "lonestar" | "cash";
-export type ContributionStatus = "pending" | "confirmed" | "failed";
+export type ContributionStatus = "pending" | "confirmed" | "missed" | "cured" | "paid_out" | "failed";
 
 export interface Contribution {
   id: string;

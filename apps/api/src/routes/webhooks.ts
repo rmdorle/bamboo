@@ -102,6 +102,19 @@ function respondForOutcome(res: Response, outcome: Awaited<ReturnType<typeof pro
         status: "duplicate",
         contributionId: outcome.contributionId,
       });
+    case "agreement_required":
+      // 402 Payment Required — semantically correct and distinct from a
+      // 409 so the provider's retry behavior and our dashboards both treat
+      // it as "we will not accept this payment until the user agrees".
+      return res.status(402).json({
+        status: "agreement_required",
+        groupId: outcome.groupId,
+        agreementVersion: outcome.agreementVersion,
+        agreementUrl: outcome.agreementUrl,
+        message:
+          "Payment rejected: member has not acknowledged the Circle agreement. " +
+          "We will SMS the member an agreement link.",
+      });
     case "amount_mismatch":
       return res.status(409).json({
         status: "amount_mismatch",

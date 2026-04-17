@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { CheckCircle, Circle, Clock, Lightning } from "@phosphor-icons/react";
 import type { AdminDashboardData, RosterEntry } from "./types";
 import { confirmContribution } from "../contributions/api";
-import { ReliabilityBadge } from "../../components/ReliabilityBadge";
+import { CircleScoreBadge } from "../../components/CircleScoreBadge";
 import { cn } from "../../lib/cn";
 
 interface Props {
@@ -12,6 +12,11 @@ interface Props {
 }
 
 export function MemberRosterTable({ data, onQuickRecord }: Props) {
+  // Sort by circle score descending so highest-trust members surface first
+  const sorted = [...data.memberRoster].sort(
+    (a, b) => (b.circleScore?.score ?? 0) - (a.circleScore?.score ?? 0),
+  );
+
   return (
     <section>
       <header className="mb-3 flex items-center justify-between border-b border-zinc-200 pb-2">
@@ -22,7 +27,7 @@ export function MemberRosterTable({ data, onQuickRecord }: Props) {
       </header>
       <ul className="divide-y divide-zinc-100">
         <AnimatePresence initial={false}>
-          {data.memberRoster.map((m, i) => (
+          {sorted.map((m, i) => (
             <RosterRow
               key={m.userId}
               entry={m}
@@ -81,7 +86,12 @@ function RosterRow({
             <p className="truncate text-sm font-medium text-zinc-900">
               {entry.displayName ?? "Unnamed member"}
             </p>
-            {entry.reliability && <ReliabilityBadge reliability={entry.reliability} />}
+            {entry.circleScore && (
+              <CircleScoreBadge
+                summary={entry.circleScore}
+                showScore={false}
+              />
+            )}
           </div>
           <p className="tabular font-mono text-[11px] text-zinc-500">{entry.phoneNumber}</p>
         </div>
@@ -129,10 +139,25 @@ function StatusPill({ status }: { status: RosterEntry["contributionStatus"] }) {
       icon: <CheckCircle size={10} weight="fill" />,
       cls: "bg-emerald-50 text-emerald-700 border-emerald-100",
     },
+    cured: {
+      label: "Late paid",
+      icon: <CheckCircle size={10} weight="fill" />,
+      cls: "bg-teal-50 text-teal-700 border-teal-100",
+    },
+    paid_out: {
+      label: "Paid out",
+      icon: <CheckCircle size={10} weight="fill" />,
+      cls: "bg-emerald-50 text-emerald-700 border-emerald-100",
+    },
     pending: {
       label: "Pending",
       icon: <Clock size={10} weight="regular" />,
       cls: "bg-amber-50 text-amber-800 border-amber-100",
+    },
+    missed: {
+      label: "Missed",
+      icon: <Circle size={8} weight="regular" />,
+      cls: "bg-rose-50 text-rose-700 border-rose-100",
     },
     missing: {
       label: "Missing",
@@ -145,6 +170,7 @@ function StatusPill({ status }: { status: RosterEntry["contributionStatus"] }) {
       cls: "bg-rose-50 text-rose-700 border-rose-100",
     },
   }[status];
+  if (!config) return null;
   return (
     <span
       className={cn(

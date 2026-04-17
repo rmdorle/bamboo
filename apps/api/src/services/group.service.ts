@@ -1,6 +1,7 @@
 import { prisma } from "../lib/prisma.js";
 import { recordLedgerEntry } from "./ledger.service.js";
 import type { Currency, GroupFrequency, Prisma } from "@prisma/client";
+import { enqueueScoreRecompute } from "../jobs/scoreRecompute.enqueue.js";
 
 interface CreateGroupInput {
   name: string;
@@ -11,6 +12,8 @@ interface CreateGroupInput {
   maxMembers: number;
   visibility?: "private" | "public";
   joinDeadline?: string;
+  recurring?: boolean;
+  durationMonths?: number;
 }
 
 function frequencyToDays(frequency: GroupFrequency): number {
@@ -51,6 +54,8 @@ export async function createGroup(adminId: string, data: CreateGroupInput) {
         status: "forming",
         visibility: data.visibility ?? "private",
         joinDeadline: data.joinDeadline ? new Date(data.joinDeadline) : null,
+        recurring: data.recurring ?? false,
+        durationMonths: data.recurring ? data.durationMonths ?? null : null,
       },
     });
     await writeAudit(tx, adminId, "group.create", "SusuGroup", group.id, {
@@ -121,6 +126,193 @@ export async function inviteMember(
     );
 
     return { member, user };
+  });
+}
+
+/**
+ * Asserts the member can be modified (removed or replaced) without breaking
+ * the payout schedule. Throws if the member has already received a payout
+ * or is the recipient of the current in-progress round.
+ */
+async function assertMemberModifiable(
+  tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
+  groupId: string,
+  userId: string,
+) {
+  const completedRecipient = await tx.susuRound.findFirst({
+    where: { groupId, recipientId: userId, status: "completed" },
+  });
+  if (completedRecipient) {
+    throw new Error("Cannot modify a member who has already received a payout");
+  }
+  const activeRecipient = await tx.susuRound.findFirst({
+    where: { groupId, recipientId: userId, status: "active" },
+  });
+  if (activeRecipient) {
+    throw new Error("Cannot modify recipient — round already in progress");
+  }
+}
+
+export async function removeMember(
+  groupId: string,
+  adminId: string,
+  memberUserId: string,
+) {
+  return prisma.$transaction(async (tx) => {
+    const group = await assertAdmin(tx, groupId, adminId);
+    if (group.visibility === "public") {
+      throw new Error("Public circles cannot drop members — use replace instead");
+    }
+    if (memberUserId === adminId) {
+      throw new Error("The admin cannot remove themselves");
+    }
+
+    const member = await tx.groupMember.findUnique({
+      where: { groupId_userId: { groupId, userId: memberUserId } },
+    });
+    if (!member) throw new Error("Member not found in this group");
+
+    await assertMemberModifiable(tx, groupId, memberUserId);
+
+    const removedPosition = member.payoutPosition;
+
+    // Soft-delete: preserve the row for Circle Score history (cyclesCompleted,
+    // exitType, leftAt are all used by the tenure/commitment buckets).
+    // Position is cleared to NULL so multiple soft-deletes never conflict with
+    // the partial unique index on (groupId, payoutPosition) WHERE status='active'.
+    await tx.groupMember.update({
+      where: { id: member.id },
+      data: {
+        status: "removed",
+        leftAt: new Date(),
+        // Admin-forced removal before payout = silent_pre_payout penalty.
+        // The exit-classification service can refine this later.
+        exitType: "silent_pre_payout",
+        payoutPosition: null,
+      },
+    });
+
+    // In forming state we compact remaining active members so 1..N stays
+    // contiguous (required by activateGroup). Active groups keep the gap.
+    if (group.status === "forming" && removedPosition !== null) {
+      const above = await tx.groupMember.findMany({
+        where: {
+          groupId,
+          status: "active",
+          payoutPosition: { gt: removedPosition },
+        },
+        orderBy: { payoutPosition: "asc" },
+      });
+      // Two-phase to avoid unique(groupId, payoutPosition) collisions while
+      // shifting. Positions temporarily go negative, then land at target.
+      for (const m of above) {
+        await tx.groupMember.update({
+          where: { id: m.id },
+          data: { payoutPosition: -(m.payoutPosition!) },
+        });
+      }
+      for (const m of above) {
+        await tx.groupMember.update({
+          where: { id: m.id },
+          data: { payoutPosition: m.payoutPosition! - 1 },
+        });
+      }
+    }
+
+    await writeAudit(tx, adminId, "group.remove_member", "GroupMember", member.id, {
+      groupId,
+      removedUserId: memberUserId,
+      removedPosition,
+    });
+    await recordLedgerEntry(
+      {
+        groupId,
+        memberId: adminId,
+        actionType: "slot_swap",
+        metadata: { operation: "remove", removedUserId: memberUserId, position: removedPosition },
+      },
+      tx,
+    );
+
+    return { removed: true, position: removedPosition };
+  }).then((result) => {
+    // Enqueue score recompute for the removed member after the transaction
+    // commits (exit-type change affects commitment bucket).
+    enqueueScoreRecompute(memberUserId, {
+      priority: 5,
+      reason: 'member_removed',
+    }).catch(() => {});
+    return result;
+  });
+}
+
+export async function replaceMember(
+  groupId: string,
+  adminId: string,
+  memberUserId: string,
+  newPhoneNumber: string,
+) {
+  return prisma.$transaction(async (tx) => {
+    const group = await assertAdmin(tx, groupId, adminId);
+    if (memberUserId === adminId) {
+      throw new Error("The admin cannot replace themselves");
+    }
+
+    const member = await tx.groupMember.findUnique({
+      where: { groupId_userId: { groupId, userId: memberUserId } },
+    });
+    if (!member) throw new Error("Member not found in this group");
+
+    await assertMemberModifiable(tx, groupId, memberUserId);
+
+    let newUser = await tx.user.findUnique({ where: { phoneNumber: newPhoneNumber } });
+    if (!newUser) {
+      newUser = await tx.user.create({ data: { phoneNumber: newPhoneNumber } });
+    }
+    if (newUser.id === memberUserId) {
+      throw new Error("Replacement phone is already this member");
+    }
+
+    const alreadyInGroup = await tx.groupMember.findUnique({
+      where: { groupId_userId: { groupId, userId: newUser.id } },
+    });
+    if (alreadyInGroup) {
+      throw new Error("Replacement user is already a member of this group");
+    }
+
+    const position = member.payoutPosition;
+    await tx.groupMember.delete({ where: { id: member.id } });
+    const created = await tx.groupMember.create({
+      data: {
+        groupId,
+        userId: newUser.id,
+        payoutPosition: position,
+        status: "active",
+      },
+    });
+
+    await writeAudit(tx, adminId, "group.replace_member", "GroupMember", created.id, {
+      groupId,
+      replacedUserId: memberUserId,
+      replacementUserId: newUser.id,
+      position,
+    });
+    await recordLedgerEntry(
+      {
+        groupId,
+        memberId: adminId,
+        actionType: "slot_swap",
+        metadata: {
+          operation: "replace",
+          replacedUserId: memberUserId,
+          replacementUserId: newUser.id,
+          position,
+        },
+      },
+      tx,
+    );
+
+    return { member: created, user: newUser };
   });
 }
 
@@ -207,7 +399,12 @@ export async function activateGroup(groupId: string, adminId: string) {
       throw new Error("Group needs at least 2 members to activate");
     }
 
-    const positions = members.map((m) => m.payoutPosition).sort((a, b) => a - b);
+    // All active forming members must have a position; null would indicate a
+    // data integrity bug. Filter to be safe, then sort numerically.
+    const positions = members
+      .map((m) => m.payoutPosition)
+      .filter((p): p is number => p !== null)
+      .sort((a, b) => a - b);
     for (let i = 0; i < positions.length; i++) {
       if (positions[i] !== i + 1) {
         throw new Error("Payout positions must be assigned 1..N with no gaps");

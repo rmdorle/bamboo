@@ -65,6 +65,8 @@ export function CreateGroupForm({ onCreated }: Props) {
   const [frequency, setFrequency] = useState<Frequency>("monthly");
   const [maxMembers, setMaxMembers] = useState(10);
   const [joinDeadline, setJoinDeadline] = useState<string>(toLocalDatetimeDefault(72));
+  const [recurring, setRecurring] = useState(false);
+  const [durationMonths, setDurationMonths] = useState(3);
 
   const mutation = useMutation({
     mutationFn: (payload: CreateGroupPayload) => createGroup(payload),
@@ -80,6 +82,8 @@ export function CreateGroupForm({ onCreated }: Props) {
       frequency,
       maxMembers,
       visibility,
+      recurring,
+      durationMonths: recurring ? durationMonths : undefined,
     };
     if (visibility === "public") {
       const selected = CIRCLE_TYPES.find((t) => t.value === circleType);
@@ -280,6 +284,13 @@ export function CreateGroupForm({ onCreated }: Props) {
         </div>
       </div>
 
+      <RecurringField
+        recurring={recurring}
+        onToggle={setRecurring}
+        durationMonths={durationMonths}
+        onDurationChange={setDurationMonths}
+      />
+
       {visibility === "public" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <label htmlFor="deadline" style={LABEL}>
@@ -437,6 +448,82 @@ function VisibilityTabs({
           );
         })}
       </div>
+    </div>
+  );
+}
+
+function RecurringField({
+  recurring,
+  onToggle,
+  durationMonths,
+  onDurationChange,
+}: {
+  recurring: boolean;
+  onToggle: (v: boolean) => void;
+  durationMonths: number;
+  onDurationChange: (n: number) => void;
+}) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 12,
+        padding: 16,
+        background: "var(--bg-surface-2)",
+        border: "0.5px solid var(--border)",
+        borderRadius: "var(--radius-md)",
+      }}
+    >
+      <label style={{ display: "flex", alignItems: "flex-start", gap: 12, cursor: "pointer" }}>
+        <input
+          type="checkbox"
+          checked={recurring}
+          onChange={(e) => onToggle(e.target.checked)}
+          style={{ accentColor: "var(--green)", marginTop: 3 }}
+        />
+        <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text-primary)" }}>
+            Run as a continuous circle
+          </span>
+          <span style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.4 }}>
+            Keep the circle rolling for multiple cycles. Members stay enrolled until the end of the
+            chosen duration.
+          </span>
+        </div>
+      </label>
+
+      {recurring && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingLeft: 28 }}>
+          <label htmlFor="duration-months" style={LABEL}>
+            Duration:{" "}
+            <span style={{ color: "var(--text-primary)", fontVariantNumeric: "tabular-nums" }}>
+              {durationMonths} {durationMonths === 1 ? "month" : "months"}
+            </span>
+          </label>
+          <input
+            id="duration-months"
+            type="range"
+            min={1}
+            max={6}
+            value={durationMonths}
+            onChange={(e) => onDurationChange(Number(e.target.value))}
+            style={{ accentColor: "var(--green)", width: "100%" }}
+          />
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              fontSize: 10,
+              color: "var(--text-muted)",
+              fontFamily: "ui-monospace, monospace",
+            }}
+          >
+            <span>1 mo</span>
+            <span>6 mo</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

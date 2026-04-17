@@ -23,12 +23,6 @@ const NAV: NavItem[] = [
     match: (p) => p === "/" || p.startsWith("/dashboard"),
   },
   {
-    to: "/groups",
-    label: "My groups",
-    icon: icon("M17 20v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M21 20v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"),
-    match: (p) => p.startsWith("/groups") || p.startsWith("/admin/groups"),
-  },
-  {
     to: "/marketplace",
     label: "Marketplace",
     icon: icon("M3 7l1-3h16l1 3M4 7v13a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V7M3 7h18M9 12h6"),
@@ -40,14 +34,10 @@ const NAV: NavItem[] = [
     icon: icon("M3 10h18M6 15h4M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"),
   },
   {
-    to: "/reliability",
-    label: "Reliability",
+    to: "/trust",
+    label: "Circle Score",
     icon: icon("M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1 3-6z"),
-  },
-  {
-    to: "/account",
-    label: "Account",
-    icon: icon("M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"),
+    match: (p) => p.startsWith("/trust") || p.startsWith("/reliability"),
   },
 ];
 
@@ -140,7 +130,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
           })}
         </nav>
 
-        <div
+        <Link
+          to="/account"
+          aria-label="Open account settings"
           style={{
             borderTop: "0.5px solid var(--border)",
             paddingTop: 14,
@@ -148,6 +140,22 @@ export function AppLayout({ children }: { children: ReactNode }) {
             display: "flex",
             alignItems: "center",
             gap: 10,
+            padding: "14px 8px 10px",
+            borderRadius: "var(--radius-sm)",
+            background: path.startsWith("/account") ? "var(--bg-accent-muted)" : "transparent",
+            transition: "background 120ms ease",
+            cursor: "pointer",
+          }}
+          onMouseEnter={(e) => {
+            if (!path.startsWith("/account")) {
+              (e.currentTarget as HTMLAnchorElement).style.background =
+                "rgba(255,255,255,0.02)";
+            }
+          }}
+          onMouseLeave={(e) => {
+            if (!path.startsWith("/account")) {
+              (e.currentTarget as HTMLAnchorElement).style.background = "transparent";
+            }
           }}
         >
           <div
@@ -171,21 +179,31 @@ export function AppLayout({ children }: { children: ReactNode }) {
           <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
             <span
               style={{
-                fontSize: 11,
-                fontWeight: 500,
-                color: "var(--text-secondary)",
+                fontSize: 12,
+                fontWeight: 600,
+                color: path.startsWith("/account") ? "var(--green)" : "var(--text-primary)",
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                letterSpacing: "-0.01em",
+              }}
+            >
+              {user?.displayName ?? "Guest"}
+            </span>
+            <span
+              style={{
+                fontSize: 10,
+                color: "var(--text-muted)",
+                fontFamily: "ui-monospace, monospace",
                 whiteSpace: "nowrap",
                 overflow: "hidden",
                 textOverflow: "ellipsis",
               }}
             >
-              {user?.displayName ?? "Guest"}
-            </span>
-            <span style={{ fontSize: 10, color: "var(--text-muted)", fontFamily: "ui-monospace, monospace" }}>
               {user?.phoneNumber ?? "—"}
             </span>
           </div>
-        </div>
+        </Link>
       </aside>
 
       <main

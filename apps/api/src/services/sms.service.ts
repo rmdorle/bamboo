@@ -53,6 +53,13 @@ export const templates = {
   ) =>
     `${displayName(name)}, your ${fmtAmount(amount, currency)} for ${groupName} is 48+ hours late. Your group is waiting on you — please pay today.`,
 
+  agreementRequired: (
+    name: string | null,
+    groupName: string,
+    agreementUrl: string,
+  ) =>
+    `Hi ${displayName(name)}, before we can accept your payment for ${groupName} you need to agree to the Circle terms. Open: ${agreementUrl}. We'll return your funds if we received them — otherwise no charge has been made.`,
+
   lateBroadcastToPeer: (
     peerName: string | null,
     lateName: string | null,

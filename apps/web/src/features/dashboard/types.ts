@@ -1,6 +1,6 @@
 import type { Currency, Frequency, GroupStatus } from "../groups/types";
 import type { ContributionStatus, PaymentMethod } from "../contributions/types";
-import type { ReliabilitySnapshot } from "../../components/ReliabilityBadge";
+import type { CircleScoreSummary } from "../../components/CircleScoreBadge";
 
 export interface DashboardGroup {
   id: string;
@@ -64,7 +64,7 @@ export interface GroupLedger {
 }
 
 export interface MemberDashboardData {
-  reliability: ReliabilitySnapshot & { userId: string };
+  circleScore: CircleScoreSummary;
   allGroups: DashboardGroup[];
   nextDueDate: string | null;
   contributionHistory: ContributionHistoryEntry[];
@@ -82,7 +82,7 @@ export interface RosterEntry {
   paidAt: string | null;
   paymentMethod: PaymentMethod | null;
   transactionRef: string | null;
-  reliability: ReliabilitySnapshot & { userId: string };
+  circleScore: CircleScoreSummary;
 }
 
 export interface AdminDashboardData {

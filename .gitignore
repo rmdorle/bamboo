@@ -17,14 +17,30 @@ coverage/
 .env
 .env.*
 !.env.example
+.env.vault
 *.local
 *.pem
 *.key
 *.p12
 *.pfx
+*.pkcs12
+*.crt
+*.cer
+*.der
+*.jks
+*.keystore
+id_rsa
+id_rsa.pub
+id_ed25519
+id_ed25519.pub
 secrets/
 credentials.json
+credentials.*.json
 service-account*.json
+gcp-*.json
+aws-credentials*
+.aws/
+auth.json
 
 # Prisma local artifacts
 apps/api/prisma/migrations/**/migration_lock.toml.bak
@@ -46,8 +62,13 @@ lerna-debug.log*
 !.vscode/extensions.json
 !.vscode/settings.json.example
 .idea/
+.history/
+*.iml
 .DS_Store
 Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+ehthumbs.db
 *.swp
 *.swo
 *~
@@ -65,3 +86,28 @@ skills-lock.json
 
 # Docker
 docker-compose.override.yml
+
+# Deployment platforms
+.vercel/
+.netlify/
+.serverless/
+.firebase/
+
+# Local databases / dumps
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+*.sql.gz
+*.dump
+
+# Archives (often contain bundled secrets — whitelist intentionally shipped ones)
+*.tgz
+*.tar
+*.tar.gz
+*.zip
+
+# Temp directories
+tmp/
+.tmp/
+temp/

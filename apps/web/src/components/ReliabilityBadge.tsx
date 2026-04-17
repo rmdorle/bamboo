@@ -1,4 +1,9 @@
+/**
+ * @deprecated Use CircleScoreBadge instead (Phase 3 migration).
+ * This file will be removed once all callsites are migrated.
+ */
 import { cn } from "../lib/cn";
+export { CircleScoreBadge } from "./CircleScoreBadge";
 
 export type ReliabilityRating = "great" | "good" | "fair" | "poor";
 

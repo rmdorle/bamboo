@@ -2,6 +2,23 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { runPayoutEngine } from "./payout.service.js";
 import { recordLedgerEntry } from "./ledger.service.js";
+import {
+  hasValidAgreement,
+  agreementLinkFor,
+  CURRENT_AGREEMENT_VERSION,
+} from "./agreement.service.js";
+import { sendSMS, templates } from "./sms.service.js";
+
+import type { GroupFrequency } from "@prisma/client";
+import { enqueueScoreRecompute } from "../jobs/scoreRecompute.enqueue.js";
+
+function frequencyToDays(frequency: GroupFrequency): number {
+  switch (frequency) {
+    case "weekly":   return 7;
+    case "biweekly": return 14;
+    case "monthly":  return 30;
+  }
+}
 
 export type WebhookProvider = "mtn" | "orange";
 
@@ -20,9 +37,16 @@ export type WebhookOutcome =
   | { status: "user_not_found" }
   | { status: "no_active_round" }
   | { status: "amount_mismatch"; expected: string; received: number }
-  | { status: "not_a_member" };
+  | { status: "not_a_member" }
+  | {
+      status: "agreement_required";
+      groupId: string;
+      agreementVersion: string;
+      agreementUrl: string;
+    };
 
-const SYSTEM_ACTOR_ID = "00000000-0000-0000-0000-000000000000";
+// Webhook pipeline uses null actor for events that occur before a user is
+// resolved (unknown phone numbers) or for system-triggered cascade events.
 
 async function audit(
   tx: Prisma.TransactionClient,
@@ -55,7 +79,7 @@ export async function processWebhookPayment(input: WebhookInput): Promise<Webhoo
   if (!user) {
     await prisma.auditLog.create({
       data: {
-        actorId: SYSTEM_ACTOR_ID,
+        actorId: null,
         action: `${actorTag}.user_not_found`,
         entityType: "WebhookPayment",
         entityId: input.transactionRef,
@@ -157,6 +181,27 @@ export async function processWebhookPayment(input: WebhookInput): Promise<Webhoo
     const { membership, round } = matching;
     const group = membership.group;
 
+    // GATE: the member must have a recorded agreement for this group before
+    // any contribution of theirs can be confirmed. The DB trigger enforces
+    // the same invariant — we check here first so we can (a) return a
+    // structured response with the agreement URL and (b) avoid a pointless
+    // transaction-aborting exception.
+    const agreed = await hasValidAgreement(user.id, group.id);
+    if (!agreed) {
+      await audit(tx, user.id, `${actorTag}.agreement_required`, "SusuGroup", group.id, {
+        roundId: round.id,
+        transactionRef: input.transactionRef,
+        amount: input.amount,
+        agreementVersion: CURRENT_AGREEMENT_VERSION,
+      });
+      return {
+        status: "agreement_required" as const,
+        groupId: group.id,
+        agreementVersion: CURRENT_AGREEMENT_VERSION,
+        agreementUrl: agreementLinkFor(group.id),
+      };
+    }
+
     // Step 5: upsert the contribution as confirmed+paid.
     // The DB trigger in our schema locks on transition to 'confirmed';
     // here we set both fields explicitly since the app may be running
@@ -168,23 +213,39 @@ export async function processWebhookPayment(input: WebhookInput): Promise<Webhoo
       where: { roundId: round.id, contributorId: user.id },
     });
 
+    // Compute Circle Score lateness fields for this payment.
+    const cadenceDays = frequencyToDays(group.frequency);
+    const msLate = Math.max(0, input.receivedAt.getTime() - round.dueDate.getTime());
+    const daysLate = msLate / (24 * 60 * 60 * 1000);
+    const latenessRatio = daysLate / cadenceDays;
+
     let contribution;
     if (existing) {
-      if (existing.status === "confirmed") {
+      if (existing.status === "confirmed" || existing.status === "paid_out") {
         await audit(tx, user.id, `${actorTag}.duplicate`, "Contribution", existing.id, {
           transactionRef: input.transactionRef,
         });
         return { status: "already_confirmed", contributionId: existing.id } as const;
       }
+
+      // If the contribution was previously missed, this is a cure: transition
+      // to 'cured' and record how many hours it took.
+      const wasMissed = existing.status === "missed";
+      const cureTimeHours = wasMissed
+        ? Math.round(msLate / (60 * 60 * 1000))
+        : null;
+
       contribution = await tx.contribution.update({
         where: { id: existing.id },
         data: {
-          status: "confirmed",
+          status: wasMissed ? "cured" : "confirmed",
           amount: input.amount,
           currency: input.currency,
           paymentMethod,
           transactionRef: input.transactionRef,
           paidAt: input.receivedAt,
+          latenessRatio,
+          cureTimeHours,
         },
       });
     } else {
@@ -198,6 +259,7 @@ export async function processWebhookPayment(input: WebhookInput): Promise<Webhoo
           transactionRef: input.transactionRef,
           status: "confirmed",
           paidAt: input.receivedAt,
+          latenessRatio,
         },
       });
     }
@@ -225,9 +287,9 @@ export async function processWebhookPayment(input: WebhookInput): Promise<Webhoo
       tx,
     );
 
-    // Roll up totals on the round
+    // Roll up totals on the round ('cured' = late but paid, counts as paid)
     const confirmedSum = await tx.contribution.aggregate({
-      where: { roundId: round.id, status: "confirmed" },
+      where: { roundId: round.id, status: { in: ["confirmed", "cured"] } },
       _sum: { amount: true },
       _count: true,
     });
@@ -263,7 +325,7 @@ export async function processWebhookPayment(input: WebhookInput): Promise<Webhoo
       });
       await prisma.auditLog.create({
         data: {
-          actorId: SYSTEM_ACTOR_ID,
+          actorId: null,
           action: `${actorTag}.payout_triggered`,
           entityType: "SusuRound",
           entityId: result.roundId,
@@ -280,7 +342,7 @@ export async function processWebhookPayment(input: WebhookInput): Promise<Webhoo
     } catch (err) {
       await prisma.auditLog.create({
         data: {
-          actorId: SYSTEM_ACTOR_ID,
+          actorId: null,
           action: `${actorTag}.payout_failed`,
           entityType: "SusuRound",
           entityId: result.roundId,
@@ -296,11 +358,40 @@ export async function processWebhookPayment(input: WebhookInput): Promise<Webhoo
   }
 
   if (result.status === "confirmed") {
+    // Enqueue score recompute for the contributor (fire-and-forget).
+    enqueueScoreRecompute(user.id, {
+      priority: 5,
+      reason: 'contribution_confirmed',
+    }).catch(() => {});
     return {
       status: "confirmed",
       contributionId: result.contributionId,
       allPaid: result.allPaid,
     };
   }
+
+  // Side-effect for unagreed members: SMS them the agreement link so they
+  // can complete the flow and retry the payment.
+  if (result.status === "agreement_required") {
+    try {
+      const group = await prisma.susuGroup.findUnique({
+        where: { id: result.groupId },
+        select: { name: true },
+      });
+      await sendSMS(
+        input.senderPhone,
+        templates.agreementRequired(
+          user.displayName,
+          group?.name ?? "your Circle",
+          result.agreementUrl,
+        ),
+      );
+    } catch (err) {
+      // Don't fail the webhook response on an SMS error — the HTTP body
+      // already carries the URL and the provider will surface it.
+      console.error("[webhook] Failed to send agreement SMS:", (err as Error).message);
+    }
+  }
+
   return result;
 }
