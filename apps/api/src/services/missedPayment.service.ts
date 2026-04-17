@@ -1,6 +1,8 @@
 import { prisma } from "../lib/prisma.js";
 import { sendSMS } from "./sms.service.js";
 import type { Prisma } from "@prisma/client";
+import { classifyAndPersistExit } from "./exitClassification/service.js";
+import { enqueueScoreRecompute } from "../jobs/scoreRecompute.enqueue.js";
 
 interface MissedPayment {
   member: {
@@ -40,6 +42,119 @@ function adminMessage(memberName: string | null, groupName: string, roundNumber:
   return `${memberName ?? "A member"} has missed their payment for Round ${roundNumber} of ${groupName}. Due: ${fmtDate(dueDate)}.`;
 }
 
+/** Grace period after dueDate before a pending contribution is marked missed. */
+const MISSED_GRACE_HOURS = 24;
+
+/**
+ * Mark all pending contributions as 'missed' where the grace window has
+ * elapsed.  Idempotent — calling twice does not double-mark.
+ *
+ * H-2 fix: after flipping contributions to 'missed', this function:
+ *   1. Enqueues a high-priority Circle Score recompute for every affected user
+ *      so scores reflect the new miss immediately (not on the next hourly tick).
+ *   2. For affected members who have received their payout (payoutReceivedAt IS
+ *      NOT NULL), calls classifyAndPersistExit synchronously BEFORE enqueuing
+ *      the recompute so that the score worker sees the updated exit classification
+ *      when it runs.
+ *
+ * classifyAndPersistExit itself enqueues a recompute, so users on the
+ * post-payout path get one recompute (from classify) rather than two.
+ */
+export async function markOverdueContributionsAsMissed(): Promise<number> {
+  const cutoff = new Date(Date.now() - MISSED_GRACE_HOURS * 60 * 60 * 1000);
+
+  // --- Step 1: identify affected members before the update ---
+  // We need (userId, groupMemberId, payoutReceivedAt) to run classification.
+  const affectedMembers = await prisma.groupMember.findMany({
+    where: {
+      status: "active",
+      group: { status: "active" },
+      user: {
+        contributions: {
+          some: {
+            status: "pending",
+            round: {
+              dueDate: { lt: cutoff },
+              status: { in: ["active", "pending"] },
+              group: { status: "active" },
+            },
+          },
+        },
+      },
+    },
+    select: {
+      id: true,
+      userId: true,
+      payoutReceivedAt: true,
+    },
+  });
+
+  // --- Step 2: flip contributions to 'missed' ---
+  const result = await prisma.contribution.updateMany({
+    where: {
+      status: "pending",
+      round: {
+        dueDate: { lt: cutoff },
+        status: { in: ["active", "pending"] },
+        group: { status: "active" },
+      },
+    },
+    data: { status: "missed" },
+  });
+
+  if (result.count === 0) return 0;
+
+  console.log(`[missedPayments] Marked ${result.count} contributions as missed`);
+
+  // --- Step 3: classify + enqueue recomputes ---
+  // Deduplicate members (a member could theoretically appear multiple times).
+  const seen = new Set<string>();
+  const postPayoutMemberIds: string[] = [];
+  const otherUserIds: string[] = [];
+
+  for (const m of affectedMembers) {
+    if (seen.has(m.id)) continue;
+    seen.add(m.id);
+
+    if (m.payoutReceivedAt !== null) {
+      postPayoutMemberIds.push(m.id);
+    } else {
+      otherUserIds.push(m.userId);
+    }
+  }
+
+  // For post-payout members: classify synchronously (which also enqueues recompute)
+  await Promise.allSettled(
+    postPayoutMemberIds.map(async (memberId) => {
+      try {
+        await classifyAndPersistExit(memberId);
+      } catch (err) {
+        console.error(`[missedPayments] classifyAndPersistExit failed for ${memberId}:`, (err as Error).message);
+        // Fallback: at least enqueue the recompute even if classification failed
+        const member = affectedMembers.find((m) => m.id === memberId);
+        if (member) {
+          await enqueueScoreRecompute(member.userId, {
+            priority: 8,
+            reason: "missed_payment_classified",
+          });
+        }
+      }
+    }),
+  );
+
+  // For non-post-payout members: just enqueue recompute
+  await Promise.allSettled(
+    otherUserIds.map((userId) =>
+      enqueueScoreRecompute(userId, {
+        priority: 8,
+        reason: "missed_payment",
+      }),
+    ),
+  );
+
+  return result.count;
+}
+
 export async function detectMissedPayments(): Promise<MissedPayment[]> {
   const now = new Date();
 
@@ -67,9 +182,9 @@ export async function detectMissedPayments(): Promise<MissedPayment[]> {
 
   const results: MissedPayment[] = [];
   for (const round of rounds) {
-    const confirmedContributorIds = new Set(
+    const paidContributorIds = new Set(
       round.contributions
-        .filter((c) => c.status === "confirmed")
+        .filter((c) => ["confirmed", "cured", "paid_out"].includes(c.status))
         .map((c) => c.contributorId),
     );
     const daysOverdue = Math.max(
@@ -77,7 +192,7 @@ export async function detectMissedPayments(): Promise<MissedPayment[]> {
       Math.floor((now.getTime() - round.dueDate.getTime()) / (24 * 60 * 60 * 1000)),
     );
     for (const m of round.group.members) {
-      if (confirmedContributorIds.has(m.userId)) continue;
+      if (paidContributorIds.has(m.userId)) continue;
       results.push({
         member: {
           userId: m.userId,
@@ -154,6 +269,9 @@ export async function alertMissedPayment(entry: MissedPayment, actorId: string):
 }
 
 export async function runMissedPaymentAlerts(actorId: string): Promise<number> {
+  // First, persist the missed status so Circle Score data is accurate.
+  await markOverdueContributionsAsMissed();
+
   const misses = await detectMissedPayments();
   for (const m of misses) {
     try {

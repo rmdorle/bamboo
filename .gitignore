@@ -30,6 +30,9 @@ service-account*.json
 apps/api/prisma/migrations/**/migration_lock.toml.bak
 apps/api/prisma/dev.db*
 
+# Local KYC upload fallback (only used when S3_BUCKET is unset)
+apps/api/uploads/
+
 # Logs
 *.log
 npm-debug.log*
