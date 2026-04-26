@@ -111,3 +111,10 @@ docker-compose.override.yml
 tmp/
 .tmp/
 temp/
+
+# Dev scratch files
+test numbers.txt
+test*.txt
+
+# Windows OS junk (crept in via tooling)
+%ProgramData%/

@@ -6,6 +6,22 @@ import { prisma } from "../lib/prisma.js";
 const router = Router();
 router.use(authenticate);
 
+/**
+ * GET /api/v1/devices — list the caller's non-revoked device tokens.
+ */
+router.get("/", async (req, res, next) => {
+  try {
+    const devices = await prisma.deviceToken.findMany({
+      where: { userId: req.user!.id, revokedAt: null },
+      select: { id: true, token: true, platform: true, createdAt: true, lastSeenAt: true },
+      orderBy: { lastSeenAt: "desc" },
+    });
+    res.json({ data: devices });
+  } catch (err) {
+    next(err);
+  }
+});
+
 const registerSchema = z.object({
   token: z.string().min(16).max(4096),
   platform: z.enum(["ios", "android", "web"]),

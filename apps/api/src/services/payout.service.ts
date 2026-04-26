@@ -6,6 +6,7 @@ import {
 } from "./disbursement.service.js";
 import { sendBulkPush } from "./notification.service.js";
 import { recordLedgerEntry } from "./ledger.service.js";
+import { getUsdToLrd } from "./exchangeRate.service.js";
 
 // Payout engine writes audit rows with a null actor — these are system events.
 
@@ -319,14 +320,15 @@ export async function runPayoutEngine(input: {
 
   // -- 9. Notify every group member. Use the freshly-fetched active members so
   //       this is resilient to the round advancing mid-function.
+  const usdToLrd = await getUsdToLrd();
   const recipientName = recipient.displayName ?? recipient.phoneNumber;
   const notifications = group.members.map((m) => ({
     userId: m.userId,
     title: `Round ${roundNumber} payout`,
     body:
       m.userId === recipient.id
-        ? `You received ${formatAmount(expectedTotal, group.currency)} from ${group.name}.`
-        : `${recipientName} received ${formatAmount(expectedTotal, group.currency)} from ${group.name}.`,
+        ? `You received ${formatAmount(expectedTotal, group.currency, usdToLrd)} from ${group.name}.`
+        : `${recipientName} received ${formatAmount(expectedTotal, group.currency, usdToLrd)} from ${group.name}.`,
     data: {
       groupId,
       roundId: dbResult.round_id,
@@ -365,7 +367,13 @@ export async function runPayoutEngine(input: {
   };
 }
 
-function formatAmount(n: number, currency: string) {
-  const symbol = currency === "USD" ? "$" : currency === "LRD" ? "L$" : "";
-  return `${symbol}${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+function formatAmount(n: number, currency: string, usdToLrd: number): string {
+  if (currency !== "USD" && currency !== "LRD") {
+    return `${currency} ${n.toLocaleString("en-US")}`;
+  }
+  const lrd = currency === "LRD" ? n : n * usdToLrd;
+  const usd = currency === "USD" ? n : n / usdToLrd;
+  const lrdFmt = Math.round(lrd).toLocaleString("en-US");
+  const usdFmt = usd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `LRD ${lrdFmt} ($${usdFmt} USD)`;
 }

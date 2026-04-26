@@ -336,7 +336,7 @@ export async function loginAfterOtp(params: {
   phoneNumber: string;
   deviceId: string;
 }): Promise<{
-  user: { id: string; phoneNumber: string };
+  user: { id: string; phoneNumber: string; displayName: string | null };
   isNew: boolean;
   accessToken: string;
   refreshToken: string;
@@ -355,7 +355,7 @@ export async function loginAfterOtp(params: {
   });
 
   return {
-    user: { id: user.id, phoneNumber: user.phoneNumber },
+    user: { id: user.id, phoneNumber: user.phoneNumber, displayName: user.displayName },
     isNew,
     accessToken,
     refreshToken: refresh.token,

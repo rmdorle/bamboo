@@ -2,6 +2,7 @@ import { Response, Router } from "express";
 import { z } from "zod";
 import { authenticate } from "../middleware/authenticate.js";
 import { requireKycApproved } from "../middleware/requireKyc.js";
+import { prisma } from "../lib/prisma.js";
 import {
   createGroup,
   inviteMember,
@@ -157,6 +158,64 @@ router.post("/:id/activate", async (req, res, next) => {
     res.json({ data: result });
   } catch (err) {
     if (handleServiceError(err, res)) return;
+    next(err);
+  }
+});
+
+// ---- Invite suggestions --------------------------------------------------
+
+router.get("/:id/suggestions", async (req, res, next) => {
+  try {
+    const { id } = idParamSchema.parse(req.params);
+
+    const group = await prisma.susuGroup.findUnique({
+      where: { id },
+      select: { adminId: true },
+    });
+    if (!group) return res.status(404).json({ error: "Group not found" });
+    if (group.adminId !== req.user!.id) return res.status(403).json({ error: "Admin only" });
+
+    // Users already in this group (any status except removed)
+    const existing = await prisma.groupMember.findMany({
+      where: { groupId: id, status: { not: "removed" } },
+      select: { userId: true },
+    });
+    const excludeIds = new Set([req.user!.id, ...existing.map((m) => m.userId)]);
+
+    // Groups the admin is an active member of (other than this one)
+    const myMemberships = await prisma.groupMember.findMany({
+      where: { userId: req.user!.id, status: "active", groupId: { not: id } },
+      select: { groupId: true },
+    });
+    const siblingGroupIds = myMemberships.map((m) => m.groupId);
+
+    if (siblingGroupIds.length === 0) return res.json({ data: [] });
+
+    // Verified, lookup-visible co-members not already in this group
+    const candidates = await prisma.groupMember.findMany({
+      where: {
+        groupId: { in: siblingGroupIds },
+        status: "active",
+        userId: { notIn: [...excludeIds] },
+        user: { kycStatus: "verified", appearInLookups: true },
+      },
+      select: {
+        userId: true,
+        user: { select: { id: true, displayName: true, phoneNumber: true, tier: true } },
+      },
+      distinct: ["userId"],
+      take: 10,
+    });
+
+    return res.json({
+      data: candidates.map((c) => ({
+        id: c.user.id,
+        displayName: c.user.displayName,
+        phoneNumber: c.user.phoneNumber,
+        tier: c.user.tier,
+      })),
+    });
+  } catch (err) {
     next(err);
   }
 });

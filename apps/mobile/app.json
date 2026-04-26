@@ -4,14 +4,22 @@
     "slug": "bamboo",
     "version": "0.1.0",
     "orientation": "portrait",
-    "backgroundColor": "#111110",
-    "userInterfaceStyle": "dark",
-    "platforms": ["ios", "android"],
+    "backgroundColor": "#888884",
+    "userInterfaceStyle": "automatic",
+    "platforms": [
+      "ios",
+      "android"
+    ],
     "ios": {
-      "backgroundColor": "#111110"
+      "backgroundColor": "#111110",
+      "usesAppleSignIn": true
     },
     "android": {
       "backgroundColor": "#111110"
-    }
+    },
+    "plugins": [
+      "expo-font",
+      "expo-apple-authentication"
+    ]
   }
 }

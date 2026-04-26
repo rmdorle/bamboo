@@ -2,6 +2,7 @@ import type { NotificationKind, Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { sendSMS } from "./sms.service.js";
 import { sendPush, revokeTokens } from "./fcm.service.js";
+import { getUsdToLrd } from "./exchangeRate.service.js";
 
 // ---- Retry policy ---------------------------------------------------------
 
@@ -48,8 +49,8 @@ const SENSITIVE_AMOUNT_KINDS: NotificationKind[] = [
  *   - Never include wallet balances. Only per-event figures the user
  *     already knows (their own contribution amount, their payout).
  */
-function render(kind: NotificationKind, p: NotificationParams): { title: string; body: string } {
-  const amt = formatAmount(p.amount, p.currency);
+function render(kind: NotificationKind, p: NotificationParams, usdToLrd: number): { title: string; body: string } {
+  const amt = formatAmount(p.amount, p.currency, usdToLrd);
   const group = p.groupName ?? "your Circle";
   switch (kind) {
     // ---- Payment events ----
@@ -125,13 +126,13 @@ function render(kind: NotificationKind, p: NotificationParams): { title: string;
     // Legacy aliases — map to the new copy so callers that still emit these
     // don't get silent misses.
     case "reminder_72h":
-      return render("reminder_3_days", p);
+      return render("reminder_3_days", p, usdToLrd);
     case "reminder_24h":
-      return render("reminder_1_day", p);
+      return render("reminder_1_day", p, usdToLrd);
     case "reminder_dueday":
-      return render("reminder_day_of", p);
+      return render("reminder_day_of", p, usdToLrd);
     case "late_broadcast":
-      return render("member_late", p);
+      return render("member_late", p, usdToLrd);
     case "late_flagged":
       return {
         title: "Your payment is overdue",
@@ -140,12 +141,15 @@ function render(kind: NotificationKind, p: NotificationParams): { title: string;
   }
 }
 
-function formatAmount(amount: string | number | undefined, currency: "USD" | "LRD" | undefined): string {
+function formatAmount(amount: string | number | undefined, currency: "USD" | "LRD" | undefined, usdToLrd: number): string {
   if (amount === undefined) return "";
   const n = typeof amount === "number" ? amount : Number(amount);
   if (!Number.isFinite(n)) return String(amount);
-  const s = n.toLocaleString(undefined, { maximumFractionDigits: 2 });
-  return currency === "USD" ? `$${s}` : `${s} ${currency ?? "LRD"}`;
+  const lrd = currency === "LRD" ? n : n * usdToLrd;
+  const usd = currency === "USD" ? n : n / usdToLrd;
+  const lrdFmt = Math.round(lrd).toLocaleString("en-US");
+  const usdFmt = usd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `LRD ${lrdFmt} ($${usdFmt} USD)`;
 }
 
 // ---- Dispatcher -----------------------------------------------------------
@@ -186,7 +190,8 @@ export async function dispatch(input: DispatchInput): Promise<DispatchResult> {
     throw new Error(`dispatch: user ${input.userId} not found`);
   }
 
-  const { title, body } = render(input.kind, input.params);
+  const usdToLrd = await getUsdToLrd();
+  const { title, body } = render(input.kind, input.params, usdToLrd);
 
   // ---- SMS channel ----
   const sms = await dispatchOne({

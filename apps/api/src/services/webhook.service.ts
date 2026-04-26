@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { runPayoutEngine } from "./payout.service.js";
+import { disburseTo } from "./directTransfer.service.js";
 import { recordLedgerEntry } from "./ledger.service.js";
 import {
   hasValidAgreement,
@@ -9,7 +10,7 @@ import {
 } from "./agreement.service.js";
 import { sendSMS, templates } from "./sms.service.js";
 
-import type { GroupFrequency } from "@prisma/client";
+import type { Currency, GroupFrequency } from "@prisma/client";
 import { enqueueScoreRecompute } from "../jobs/scoreRecompute.enqueue.js";
 
 function frequencyToDays(frequency: GroupFrequency): number {
@@ -144,6 +145,31 @@ export async function processWebhookPayment(input: WebhookInput): Promise<Webhoo
     );
 
     if (candidates.length === 0) {
+      // P2P transfer check — runs only when no group round matched
+      const pendingTransfer = await tx.directTransfer.findFirst({
+        where: {
+          sender: { phoneNumber: input.senderPhone },
+          amount: new Prisma.Decimal(input.amount),
+          currency: input.currency as Currency,
+          status: "pending",
+        },
+        orderBy: { createdAt: "asc" },
+      });
+
+      if (pendingTransfer) {
+        await tx.directTransfer.update({
+          where: { id: pendingTransfer.id },
+          data: { status: "payment_received", transactionRef: input.transactionRef },
+        });
+        // Fire-and-forget after transaction commits, same pattern as runPayoutEngine
+        setImmediate(() => {
+          disburseTo(pendingTransfer.id).catch((err) =>
+            console.error("[webhook] DirectTransfer disburse failed", { id: pendingTransfer.id, err }),
+          );
+        });
+        return { status: "confirmed", contributionId: pendingTransfer.id, allPaid: false } as const;
+      }
+
       await audit(tx, user.id, `${actorTag}.no_active_round`, "User", user.id, {
         senderPhone: input.senderPhone,
         amount: input.amount,

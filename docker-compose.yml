@@ -1,3 +1,5 @@
+# Local development only — do NOT reuse these credentials in production.
+# Override via environment variables or docker-compose.override.yml.
 services:
   postgres:
     image: postgres:16
@@ -6,9 +8,9 @@ services:
     ports:
       - "5432:5432"
     environment:
-      POSTGRES_DB: bamboo_dev
-      POSTGRES_USER: bamboo
-      POSTGRES_PASSWORD: bamboo_local
+      POSTGRES_DB: ${POSTGRES_DB:-bamboo_dev}
+      POSTGRES_USER: ${POSTGRES_USER:-bamboo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bamboo_local}
     volumes:
       - bamboo_pgdata:/var/lib/postgresql/data
 

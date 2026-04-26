@@ -1,31 +1,67 @@
-import { useState } from "react";
-import { StatusBar, View } from "react-native";
-import { colors } from "./theme/tokens";
-import { BottomNav, TabKey } from "./navigation/BottomNav";
-import { LoginScreen } from "./screens/LoginScreen";
-import { MemberDashboardScreen } from "./screens/MemberDashboardScreen";
-import { PlaceholderScreen } from "./screens/PlaceholderScreen";
+import "react-native-gesture-handler";
+import { registerRootComponent } from "expo";
+import { useFonts } from "expo-font";
+import {
+  PlusJakartaSans_400Regular,
+  PlusJakartaSans_500Medium,
+  PlusJakartaSans_600SemiBold,
+  PlusJakartaSans_700Bold,
+} from "@expo-google-fonts/plus-jakarta-sans";
+import { NavigationContainer } from "@react-navigation/native";
+import { StatusBar, Text, TextInput, View } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import { AuthProvider } from "./context/AuthContext";
+import { QueryProvider } from "./context/QueryProvider";
+import { ThemeProvider, useTheme } from "./context/ThemeContext";
+import { RootNavigator } from "./navigation/RootNavigator";
 
-export default function App() {
-  const [authed, setAuthed] = useState(false);
-  const [tab, setTab] = useState<TabKey>("overview");
+// Set Plus Jakarta Sans as the base font for all Text and TextInput.
+// Screens that need bold/semibold weights use explicit fontFamily from typography.ts.
+// @ts-ignore
+Text.defaultProps = { ...(Text.defaultProps ?? {}), style: { fontFamily: "PlusJakartaSans_400Regular" } };
+// @ts-ignore
+TextInput.defaultProps = { ...(TextInput.defaultProps ?? {}), style: { fontFamily: "PlusJakartaSans_400Regular" } };
 
+function AppShell() {
+  const { colors, scheme } = useTheme();
   return (
-    <View style={{ flex: 1, backgroundColor: "#111110" }}>
-      <StatusBar barStyle="light-content" backgroundColor={colors.bgBase} />
-      {!authed ? (
-        <LoginScreen onAuthed={() => setAuthed(true)} />
-      ) : (
-        <>
-          <View style={{ flex: 1 }}>
-            {tab === "overview" && <MemberDashboardScreen />}
-            {tab === "groups" && <PlaceholderScreen title="My groups" />}
-            {tab === "payments" && <PlaceholderScreen title="Payments" />}
-            {tab === "account" && <PlaceholderScreen title="Account" />}
-          </View>
-          <BottomNav active={tab} onChange={setTab} />
-        </>
-      )}
-    </View>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.bgBase }}>
+      <SafeAreaProvider>
+        <QueryProvider>
+          <AuthProvider>
+            <NavigationContainer>
+              <StatusBar
+                barStyle={scheme === "dark" ? "light-content" : "dark-content"}
+                backgroundColor={colors.bgBase}
+              />
+              <RootNavigator />
+            </NavigationContainer>
+          </AuthProvider>
+        </QueryProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
+
+function App() {
+  const [fontsLoaded] = useFonts({
+    "BitcountGridDouble-Regular": require("../assets/fonts/BitcountGridDouble-Regular.ttf"),
+    PlusJakartaSans_400Regular,
+    PlusJakartaSans_500Medium,
+    PlusJakartaSans_600SemiBold,
+    PlusJakartaSans_700Bold,
+  });
+
+  if (!fontsLoaded) {
+    return <View style={{ flex: 1, backgroundColor: "#111110" }} />;
+  }
+
+  return (
+    <ThemeProvider>
+      <AppShell />
+    </ThemeProvider>
+  );
+}
+
+registerRootComponent(App);

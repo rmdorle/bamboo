@@ -15,6 +15,8 @@ import devicesRouter from "./devices.js";
 import adminPlatformRouter from "./admin.platform.js";
 import scoreRouter from "./score.js";
 import accountRouter from "./account.js";
+import transfersRouter from "./transfers.js";
+import exchangeRateRouter from "./exchangeRate.js";
 
 const router = Router();
 
@@ -38,5 +40,7 @@ router.use("/devices", devicesRouter);
 router.use("/dashboard", dashboardRouter);
 router.use("/score", scoreRouter);
 router.use("/account", accountRouter);
+router.use("/transfers", transfersRouter);
+router.use(exchangeRateRouter);
 
 export default router;

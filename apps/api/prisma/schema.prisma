@@ -133,6 +133,15 @@ enum HardshipRequestStatus {
   closed
 }
 
+enum DirectTransferStatus {
+  pending
+  payment_received
+  disbursing
+  completed
+  failed
+  cancelled
+}
+
 enum NotificationChannel {
   sms
   push
@@ -439,6 +448,8 @@ model User {
   invitesAccepted            Invite[]             @relation("Invitee")
   communicationEvents        CommunicationEvent[] @relation("CommunicationSubject")
   recordedCommunications     CommunicationEvent[] @relation("RecordedByUser")
+  sentTransfers              DirectTransfer[]     @relation("SentTransfers")
+  receivedTransfers          DirectTransfer[]     @relation("ReceivedTransfers")
 
   @@map("users")
 }
@@ -652,6 +663,28 @@ model Contribution {
   @@index([status])
   @@index([contributorId, paidAt])
   @@map("contributions")
+}
+
+model DirectTransfer {
+  id             String               @id @default(uuid()) @db.Uuid
+  senderId       String               @db.Uuid
+  sender         User                 @relation("SentTransfers", fields: [senderId], references: [id])
+  recipientId    String               @db.Uuid
+  recipient      User                 @relation("ReceivedTransfers", fields: [recipientId], references: [id])
+  amount         Decimal              @db.Decimal(12, 2)
+  currency       Currency
+  note           String?
+  status         DirectTransferStatus @default(pending)
+  paymentMethod  MobileMoneyProvider?
+  transactionRef String?
+  disbursedAt    DateTime?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  @@index([senderId])
+  @@index([recipientId])
+  @@index([status])
+  @@map("direct_transfers")
 }
 
 model HardshipRequest {
