@@ -1,0 +1,33 @@
+# Local development overrides.
+# Copy to docker-compose.override.yml (gitignored) to activate.
+#
+#   cp docker-compose.override.yml.example docker-compose.override.yml
+#   docker compose up -d
+#
+# Docker Compose automatically merges this file with docker-compose.yml.
+# Do NOT commit docker-compose.override.yml — it contains local settings.
+
+services:
+
+  db:
+    # Expose Postgres so you can connect with pgAdmin, TablePlus, or prisma studio
+    ports:
+      - "5432:5432"
+
+  redis:
+    # Expose Redis for local inspection with redis-cli or RedisInsight
+    ports:
+      - "6379:6379"
+
+  api:
+    # Run with tsx for hot-reload during local development instead of compiled JS
+    command: ["node_modules/.bin/tsx", "watch", "src/index.ts"]
+    environment:
+      NODE_ENV: "development"
+    # Mount source for hot-reload (requires tsx watch)
+    volumes:
+      - ./apps/api/src:/repo/apps/api/src:ro
+
+  # Disable Caddy locally — hit the API directly on port 3001
+  caddy:
+    profiles: ["caddy"]  # only starts if you explicitly --profile caddy

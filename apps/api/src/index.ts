@@ -9,7 +9,7 @@ import { startJobs } from "./jobs/index.js";
 const app = express();
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3001;
 
-app.use(cors({ origin: "http://localhost:5173" }));
+app.use(cors({ origin: process.env.CORS_ORIGIN || "http://localhost:5173" }));
 
 // Request logger
 app.use((req, _res, next) => {

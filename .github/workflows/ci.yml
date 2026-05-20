@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    name: Build, typecheck & test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        # Reads pnpm version from pnpm-lock.yaml — no version pin needed here
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client
+        run: pnpm --filter @bamboo/api exec prisma generate
+
+      - name: Typecheck (compile via tsc)
+        # Using the build script doubles as a typecheck — tsc fails on errors
+        run: pnpm --filter @bamboo/api run build
+
+      - name: Run tests
+        run: pnpm --filter @bamboo/api run test
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Docker image (validate Dockerfile)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          push: false
+          tags: bamboo-api:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
