@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { disburseTransfer, MtnApiError } from "./mtn.service.js";
 
 export type DisbursementProvider = "mtn" | "orange";
 
@@ -39,23 +40,24 @@ export async function initiateDisbursement(req: DisbursementRequest): Promise<Di
 }
 
 async function initiateMtn(req: DisbursementRequest): Promise<DisbursementResult> {
-  const secret = process.env.MTN_DISBURSEMENT_KEY;
-  if (!secret) {
-    // Dev/test fallback — return a deterministic ref instead of calling the real API.
+  try {
+    const referenceId = await disburseTransfer({
+      msisdn:     req.recipientMsisdn,
+      amount:     req.amount,
+      currency:   req.currency,
+      externalId: req.externalRef,
+    });
     return {
-      provider: "mtn",
-      confirmationRef: `mtn-disb-${crypto.randomUUID()}`,
-      status: "accepted",
-      providerMessage: "stub-accepted",
+      provider:        "mtn",
+      confirmationRef: referenceId,
+      status:          "accepted",
     };
+  } catch (err) {
+    if (err instanceof MtnApiError) {
+      throw new DisbursementUnavailable("mtn", err.message);
+    }
+    throw err;
   }
-  // TODO: POST to MTN MoMo Disbursements `/transfer` with bearer token + X-Reference-Id.
-  // Map provider statuses: SUCCESSFUL → accepted, PENDING → pending, FAILED → throw.
-  return {
-    provider: "mtn",
-    confirmationRef: `mtn-disb-${req.externalRef}`,
-    status: "accepted",
-  };
 }
 
 async function initiateOrange(req: DisbursementRequest): Promise<DisbursementResult> {
