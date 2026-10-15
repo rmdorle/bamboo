@@ -5,11 +5,14 @@ type PrismaTransactionClient = Parameters<Parameters<typeof prisma.$transaction>
 
 /**
  * Generate the full PayoutSchedule for a group and upsert all future SusuRound
- * records (rounds 2..totalRounds). Called inside the activateGroup transaction.
+ * records (rounds 2..totalRounds). Called inside the activateGroup transaction
+ * for every group, whatever its slotsPerMember (1..5).
  *
- * Requires slotsPerMember ∈ {3, 4, 5}.
+ * Payout order: groups with 3+ slots get a random order (see below); groups
+ * with 1–2 slots keep the payoutPosition order the admin assigned.
  * Round 1 already exists — its recipientId is updated to match the schedule.
- * Rounds 2+ are created with dueDate=null; dueDate is set when each round opens.
+ * Rounds 2+ are created with dueDate=null; the disburse_payout DB function sets
+ * dueDate when it opens each round.
  */
 export async function generatePayoutSchedule(
   groupId: string,
@@ -22,8 +25,8 @@ export async function generatePayoutSchedule(
   });
 
   // 3. Validate slotsPerMember
-  if (![3, 4, 5].includes(group.slotsPerMember)) {
-    throw new Error(`slotsPerMember must be 3, 4, or 5 (got ${group.slotsPerMember})`);
+  if (!Number.isInteger(group.slotsPerMember) || group.slotsPerMember < 1 || group.slotsPerMember > 5) {
+    throw new Error(`slotsPerMember must be an integer from 1 to 5 (got ${group.slotsPerMember})`);
   }
 
   // 2. Fetch active members ordered by payoutPosition
@@ -47,11 +50,15 @@ export async function generatePayoutSchedule(
   // 4. Total rounds = members × slots
   const totalRounds = memberCount * group.slotsPerMember;
 
-  // 6. Fisher-Yates shuffle — randomise payout order, not invite order
+  // 6. Payout order. Multi-slot circles (3+) randomise with Fisher-Yates —
+  //    payout order, not invite order. Smaller circles keep the admin-assigned
+  //    payoutPosition order (members are already sorted by it above).
   const shuffled = [...members];
-  for (let i = shuffled.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  if (group.slotsPerMember >= 3) {
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
   }
 
   // 5. Build payout assignment
@@ -88,9 +95,8 @@ export async function generatePayoutSchedule(
 
   const totalExpected = group.contributionAmount.mul(group.maxMembers);
 
-  // 8. Upsert rounds 2..totalRounds
-  //    dueDate is set when each round opens; the field needs DateTime? in the
-  //    schema for this to be type-safe — cast until that migration lands.
+  // 8. Upsert rounds 2..totalRounds. dueDate stays null until the round opens
+  //    (disburse_payout stamps it when the previous round is paid out).
   for (let r = 2; r <= totalRounds; r++) {
     await tx.susuRound.upsert({
       where: { groupId_roundNumber: { groupId, roundNumber: r } },

@@ -431,10 +431,9 @@ export async function activateGroup(groupId: string, adminId: string) {
       },
     });
 
-    let scheduleResult: Awaited<ReturnType<typeof generatePayoutSchedule>> | null = null;
-    if (group.slotsPerMember >= 3) {
-      scheduleResult = await generatePayoutSchedule(groupId, tx);
-    }
+    // Always generate the full schedule + every round up front; otherwise a
+    // single-slot circle has no round 2 and the group completes after round 1.
+    const scheduleResult = await generatePayoutSchedule(groupId, tx);
 
     const updated = await tx.susuGroup.update({
       where: { id: groupId },
@@ -444,9 +443,8 @@ export async function activateGroup(groupId: string, adminId: string) {
     await writeAudit(tx, adminId, "group.activate", "SusuGroup", groupId, {
       firstRoundId: round.id,
       memberCount: members.length,
-      ...(scheduleResult !== null
-        ? { slotsPerMember: group.slotsPerMember, totalRounds: scheduleResult.totalRounds }
-        : {}),
+      slotsPerMember: group.slotsPerMember,
+      totalRounds: scheduleResult.totalRounds,
     });
 
     return { group: updated, firstRound: round };

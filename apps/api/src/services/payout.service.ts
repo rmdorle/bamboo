@@ -20,6 +20,10 @@ export class PayoutAssertionError extends Error {
       | "group_inactive"
       | "not_all_members_confirmed"
       | "recipient_position_mismatch"
+      | "recipient_not_assigned"
+      | "recipient_not_active_member"
+      | "recipient_schedule_mismatch"
+      | "round_not_active"
       | "recipient_missing_wallet"
       | "amount_mismatch"
       | "already_paid_out",
@@ -98,13 +102,20 @@ export async function runPayoutEngine(input: {
       "already_paid_out",
     );
   }
+  if (round.status !== "active") {
+    throw new PayoutAssertionError(
+      `Round ${roundNumber} for group ${groupId} is not open (status=${round.status})`,
+      "round_not_active",
+    );
+  }
 
   // -- 2. Verify every active member has a confirmed contribution for this round
+  //       ('cured' = paid late; the DB function counts it as paid too)
   const memberCount = group.members.length;
   const confirmedCount = await prisma.contribution.count({
     where: {
       roundId: round.id,
-      status: { in: ["confirmed", "paid_out"] },
+      status: { in: ["confirmed", "cured", "paid_out"] },
     },
   });
   if (confirmedCount < memberCount) {
@@ -114,19 +125,31 @@ export async function runPayoutEngine(input: {
     );
   }
 
-  // -- 3. Identify recipient by payout_position matching current round number
-  const recipientMembership = group.members.find((m) => m.payoutPosition === roundNumber);
-  if (!recipientMembership) {
+  // -- 3. Identify recipient. The round's recipientId is the source of truth: it
+  //       is written from the PayoutSchedule at activation, and unlike
+  //       payoutPosition (1..N, one per member) it is correct for shuffled and
+  //       multi-slot schedules where roundNumber can exceed the member count.
+  if (!round.recipientId) {
     throw new PayoutAssertionError(
-      `No active member occupies payout_position ${roundNumber} in group ${groupId}`,
-      "recipient_position_mismatch",
+      `Round ${roundNumber} of group ${groupId} has no recipient (forfeited or unassigned)`,
+      "recipient_not_assigned",
     );
   }
-  // Cross-check against the round's stored recipient (set when the group was activated)
-  if (recipientMembership.userId !== round.recipientId) {
+  const recipientMembership = group.members.find((m) => m.userId === round.recipientId);
+  if (!recipientMembership) {
     throw new PayoutAssertionError(
-      `Recipient mismatch: position ${roundNumber} points at ${recipientMembership.userId} but round has ${round.recipientId}`,
-      "recipient_position_mismatch",
+      `Round ${roundNumber} recipient ${round.recipientId} is not an active member of group ${groupId}`,
+      "recipient_not_active_member",
+    );
+  }
+  // Cross-check against the schedule so a stray write to either side is caught.
+  const scheduled = await prisma.payoutSchedule.findUnique({
+    where: { groupId_roundNumber: { groupId, roundNumber } },
+  });
+  if (scheduled && scheduled.userId !== round.recipientId) {
+    throw new PayoutAssertionError(
+      `Recipient mismatch: schedule has ${scheduled.userId} for round ${roundNumber} but round has ${round.recipientId}`,
+      "recipient_schedule_mismatch",
     );
   }
 
