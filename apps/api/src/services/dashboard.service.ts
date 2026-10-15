@@ -128,7 +128,7 @@ export async function getMemberDashboard(userId: string) {
   const upcomingDueDates = allGroups
     .filter((g) => g.status === "active" && g.currentRound && g.currentRound.status !== "completed")
     .map((g) => g.currentRound!.dueDate)
-    .filter((d) => d.getTime() >= Date.now())
+    .filter((d): d is Date => d !== null && d.getTime() >= Date.now())
     .sort((a, b) => a.getTime() - b.getTime());
   const nextDueDate = upcomingDueDates[0] ?? null;
 
@@ -210,6 +210,7 @@ export async function getMemberDashboard(userId: string) {
       transactionRef: c.transactionRef,
       status: c.status,
       paidAt: c.paidAt,
+      latenessRatio: c.latenessRatio,
       round: {
         id: c.round.id,
         roundNumber: c.round.roundNumber,

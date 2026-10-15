@@ -45,6 +45,7 @@ export async function fireConfirmedSideEffects(contributionId: string): Promise<
         where: { id: c.roundId },
         data: { status: "completed" },
       });
+      if (!c.round.recipient) throw new Error('Round has no recipient');
       await sendSMS(
         c.round.recipient.phoneNumber,
         templates.roundPayout(
@@ -118,6 +119,16 @@ export async function recordContribution(adminId: string, data: RecordContributi
     }
 
     const status = isMobileMoney ? "confirmed" : "pending";
+    const paidAt = status === "confirmed" ? new Date() : null;
+
+    let latenessRatio: number | null = null;
+    if (paidAt !== null && round.dueDate !== null) {
+      const frequencyDays = ({ weekly: 7, biweekly: 14, monthly: 30 } as Record<string, number>)[group.frequency] ?? 30;
+      const msPerDay = 1000 * 60 * 60 * 24;
+      latenessRatio = paidAt <= round.dueDate
+        ? 0.0
+        : Math.min(1.0, (paidAt.getTime() - round.dueDate.getTime()) / (frequencyDays * msPerDay));
+    }
 
     const contribution = await tx.contribution.create({
       data: {
@@ -128,7 +139,8 @@ export async function recordContribution(adminId: string, data: RecordContributi
         paymentMethod: data.paymentMethod,
         transactionRef: data.transactionRef?.trim() || null,
         status,
-        paidAt: status === "confirmed" ? new Date() : null,
+        paidAt,
+        latenessRatio,
       },
     });
 
@@ -168,7 +180,7 @@ export async function confirmContribution(adminId: string, contributionId: strin
     });
     if (!contribution) throw new Error("Contribution not found");
 
-    await assertGroupAdmin(tx, contribution.round.groupId, adminId);
+    const group = await assertGroupAdmin(tx, contribution.round.groupId, adminId);
 
     if (contribution.status === "confirmed") {
       throw new Error("Contribution is already confirmed");
@@ -177,9 +189,24 @@ export async function confirmContribution(adminId: string, contributionId: strin
       throw new Error("Paid-out contributions cannot be re-confirmed");
     }
 
+    const paidAt = new Date();
+
+    let latenessRatio: number | null = null;
+    let cureTimeHours: number | null = null;
+    if (contribution.round.dueDate !== null) {
+      const frequencyDays = ({ weekly: 7, biweekly: 14, monthly: 30 } as Record<string, number>)[group.frequency] ?? 30;
+      const msPerDay = 1000 * 60 * 60 * 24;
+      latenessRatio = paidAt <= contribution.round.dueDate
+        ? 0.0
+        : Math.min(1.0, (paidAt.getTime() - contribution.round.dueDate.getTime()) / (frequencyDays * msPerDay));
+      cureTimeHours = paidAt > contribution.round.dueDate
+        ? Math.ceil((paidAt.getTime() - contribution.round.dueDate.getTime()) / (1000 * 60 * 60))
+        : null;
+    }
+
     const updated = await tx.contribution.update({
       where: { id: contributionId },
-      data: { status: "confirmed", paidAt: new Date() },
+      data: { status: "confirmed", paidAt, latenessRatio, cureTimeHours },
     });
 
     const round = await tx.susuRound.update({

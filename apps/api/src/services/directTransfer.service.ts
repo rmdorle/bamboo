@@ -26,6 +26,7 @@ export async function lookupRecipient(phone: string): Promise<RecipientPublicPro
       mobileMoneyProvider: true,
       orangeMoneyNumber: true,
       lonestarNumber: true,
+      suspendedAt: true,
     },
   });
   if (!user) throw Object.assign(new Error("User not found"), { statusCode: 404 });

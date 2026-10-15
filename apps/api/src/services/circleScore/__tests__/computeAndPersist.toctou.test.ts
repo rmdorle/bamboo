@@ -65,7 +65,7 @@ const BASE_INPUT = {
   payments: [],
   memberships: [{ id: 'm1', groupId: 'g1', payoutPosition: 1, totalPositions: 5,
     status: 'active' as const, joinedAt: new Date('2024-01-01'), leftAt: null,
-    exitType: null, payoutReceivedAt: null, cyclesCompleted: 3,
+    exitType: null, exitClassifiedAt: null, payoutReceivedAt: null, cyclesCompleted: 3,
     firstCompletedCycleAt: new Date('2024-06-01'), groupFrequency: 'monthly' as const,
     contributionAmount: 100, isRecurring: false }],
   rounds: [], vouches: { received: [], given: [] }, invites: [],

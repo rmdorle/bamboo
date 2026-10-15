@@ -198,6 +198,13 @@ export async function getGroupStatus(groupId: string, userId: string) {
   const paidCount = members.filter((m) => m.paid).length;
   const totalMembers = members.length;
 
+  if (currentRound && (!currentRound.dueDate || !currentRound.recipient)) {
+    throw new Error('Round is not yet open');
+  }
+  if (nextRound && !nextRound.recipient) {
+    throw new Error('Next round has no recipient');
+  }
+
   return {
     groupId: group.id,
     groupName: group.name,
@@ -209,10 +216,10 @@ export async function getGroupStatus(groupId: string, userId: string) {
       ? {
           id: currentRound.id,
           roundNumber: currentRound.roundNumber,
-          dueDate: currentRound.dueDate.toISOString(),
+          dueDate: currentRound.dueDate!.toISOString(),
           recipient: {
-            userId: currentRound.recipient.id,
-            displayName: currentRound.recipient.displayName,
+            userId: currentRound.recipient!.id,
+            displayName: currentRound.recipient!.displayName,
           },
           // Round totals revealed only to admin + recipient.
           totalExpected: canSeeAmounts
@@ -226,8 +233,8 @@ export async function getGroupStatus(groupId: string, userId: string) {
     nextPayoutRecipient: nextRound
       ? {
           roundNumber: nextRound.roundNumber,
-          userId: nextRound.recipient.id,
-          displayName: nextRound.recipient.displayName,
+          userId: nextRound.recipient!.id,
+          displayName: nextRound.recipient!.displayName,
         }
       : null,
     members,

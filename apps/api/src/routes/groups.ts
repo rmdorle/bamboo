@@ -32,6 +32,7 @@ const createGroupSchema = z.object({
   maxMembers: z.number().int().min(2).max(20),
   visibility: z.enum(["private", "public"]).optional(),
   joinDeadline: z.string().datetime().optional(),
+  slotsPerMember: z.number().int().min(1).max(5).optional(),
   recurring: z.boolean().optional(),
   durationMonths: z.number().int().min(1).max(6).optional(),
 });

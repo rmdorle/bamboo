@@ -240,6 +240,7 @@ export async function processWebhookPayment(input: WebhookInput): Promise<Webhoo
     });
 
     // Compute Circle Score lateness fields for this payment.
+    if (!round.dueDate) throw new Error('Round is not yet open');
     const cadenceDays = frequencyToDays(group.frequency);
     const msLate = Math.max(0, input.receivedAt.getTime() - round.dueDate.getTime());
     const daysLate = msLate / (24 * 60 * 60 * 1000);

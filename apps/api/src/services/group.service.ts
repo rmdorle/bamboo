@@ -2,6 +2,7 @@ import { prisma } from "../lib/prisma.js";
 import { recordLedgerEntry } from "./ledger.service.js";
 import type { Currency, GroupFrequency, Prisma } from "@prisma/client";
 import { enqueueScoreRecompute } from "../jobs/scoreRecompute.enqueue.js";
+import { generatePayoutSchedule } from "./schedule.service.js";
 
 interface CreateGroupInput {
   name: string;
@@ -10,6 +11,7 @@ interface CreateGroupInput {
   currency: Currency;
   frequency: GroupFrequency;
   maxMembers: number;
+  slotsPerMember?: number;
   visibility?: "private" | "public";
   joinDeadline?: string;
   recurring?: boolean;
@@ -55,6 +57,7 @@ export async function createGroup(adminId: string, data: CreateGroupInput) {
         visibility: data.visibility ?? "private",
         joinDeadline: data.joinDeadline ? new Date(data.joinDeadline) : null,
         recurring: data.recurring ?? false,
+        slotsPerMember: data.slotsPerMember ?? 1,
         durationMonths: data.recurring ? data.durationMonths ?? null : null,
       },
     });
@@ -428,6 +431,11 @@ export async function activateGroup(groupId: string, adminId: string) {
       },
     });
 
+    let scheduleResult: Awaited<ReturnType<typeof generatePayoutSchedule>> | null = null;
+    if (group.slotsPerMember >= 3) {
+      scheduleResult = await generatePayoutSchedule(groupId, tx);
+    }
+
     const updated = await tx.susuGroup.update({
       where: { id: groupId },
       data: { status: "active" },
@@ -436,6 +444,9 @@ export async function activateGroup(groupId: string, adminId: string) {
     await writeAudit(tx, adminId, "group.activate", "SusuGroup", groupId, {
       firstRoundId: round.id,
       memberCount: members.length,
+      ...(scheduleResult !== null
+        ? { slotsPerMember: group.slotsPerMember, totalRounds: scheduleResult.totalRounds }
+        : {}),
     });
 
     return { group: updated, firstRound: round };

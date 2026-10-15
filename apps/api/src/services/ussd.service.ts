@@ -202,7 +202,7 @@ async function route(ctx: {
 
     // 2.x root: group overview + submenu
     if (path.length === subIndex) {
-      const dead = round ? shortDate(round.dueDate) : "n/a";
+      const dead = round?.dueDate ? shortDate(round.dueDate) : "n/a";
       return con(
         [
           `${truncName(group.name, 20)} - Round ${round?.roundNumber ?? "-"} of ${group.maxMembers}`,
@@ -239,9 +239,9 @@ async function route(ctx: {
     // 2.x.2 next payout recipient
     if (sub === "2") {
       if (!round) return end("No active round for this Circle.");
-      const name = round.recipient.displayName ?? round.recipient.phoneNumber;
+      const name = round.recipient?.displayName ?? round.recipient?.phoneNumber ?? 'Unknown';
       return end(
-        `Round ${round.roundNumber} payout goes to ${truncName(name, 30)} on ${shortDate(round.dueDate)}.`,
+        `Round ${round.roundNumber} payout goes to ${truncName(name, 30)} on ${round.dueDate ? shortDate(round.dueDate) : 'n/a'}.`,
       );
     }
 

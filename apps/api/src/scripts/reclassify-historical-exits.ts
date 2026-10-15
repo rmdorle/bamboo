@@ -129,18 +129,20 @@ async function loadInputForMember(memberId: string, now: Date): Promise<Classifi
     },
     payments: contributions.map((c) => ({
       id: c.id,
-      dueDate: c.round.dueDate,
+      dueDate: c.round.dueDate!,
       paidAt: c.paidAt,
       status: c.status as import('../services/exitClassification/types.js').ContributionStatus,
       groupPausedAt: row.group.pausedAt,
     })),
-    rounds: row.group.rounds.map((r) => ({
-      id: r.id,
-      roundNumber: r.roundNumber,
-      recipientId: r.recipientId,
-      dueDate: r.dueDate,
-      status: r.status as 'pending' | 'active' | 'completed',
-    })),
+    rounds: row.group.rounds
+      .filter((r) => r.dueDate !== null && r.recipientId !== null)
+      .map((r) => ({
+        id: r.id,
+        roundNumber: r.roundNumber,
+        recipientId: r.recipientId!,
+        dueDate: r.dueDate!,
+        status: r.status as 'pending' | 'active' | 'completed' | 'forfeited',
+      })),
     communications: communications.map((c) => ({
       id: c.id,
       userId: c.userId,

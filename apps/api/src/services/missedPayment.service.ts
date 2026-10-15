@@ -3,6 +3,7 @@ import { sendSMS } from "./sms.service.js";
 import type { Prisma } from "@prisma/client";
 import { classifyAndPersistExit } from "./exitClassification/service.js";
 import { enqueueScoreRecompute } from "../jobs/scoreRecompute.enqueue.js";
+import { forfeitNextSlot } from "./schedule.service.js";
 
 interface MissedPayment {
   member: {
@@ -106,6 +107,69 @@ export async function markOverdueContributionsAsMissed(): Promise<number> {
 
   console.log(`[missedPayments] Marked ${result.count} contributions as missed`);
 
+  // --- Addition A: set latenessRatio = 1.0 on the newly missed contributions ---
+  // Fetch IDs + round context for contributions that are now missed and have no
+  // latenessRatio yet (idempotent: latenessRatio: null guard prevents overwrites).
+  const missedContributions = await prisma.contribution.findMany({
+    where: {
+      status: "missed",
+      latenessRatio: null,
+      round: {
+        dueDate: { lt: cutoff },
+        status: { in: ["active", "pending"] },
+        group: { status: "active" },
+      },
+    },
+    select: {
+      id: true,
+      contributorId: true,
+      round: { select: { groupId: true, roundNumber: true } },
+    },
+  });
+  const affectedContributionIds = missedContributions.map((c) => c.id);
+
+  if (affectedContributionIds.length > 0) {
+    await prisma.contribution.updateMany({
+      where: { id: { in: affectedContributionIds }, latenessRatio: null },
+      data: { latenessRatio: 1.0 },
+    });
+  }
+
+  // --- Addition B: forfeit next payout slot for each affected member ---
+  // Build userId → { groupId, roundNumber } from the missed contributions.
+  // First contribution wins if a user missed rounds in multiple groups.
+  const missedRoundByUser = new Map<string, { groupId: string; roundNumber: number }>();
+  for (const c of missedContributions) {
+    if (!missedRoundByUser.has(c.contributorId)) {
+      missedRoundByUser.set(c.contributorId, {
+        groupId: c.round.groupId,
+        roundNumber: c.round.roundNumber,
+      });
+    }
+  }
+
+  await Promise.allSettled(
+    affectedMembers.map(async (m) => {
+      const roundInfo = missedRoundByUser.get(m.userId);
+      if (!roundInfo) return;
+      try {
+        const forfeit = await prisma.$transaction((tx) =>
+          forfeitNextSlot(roundInfo.groupId, m.userId, roundInfo.roundNumber, tx),
+        );
+        if (forfeit.forfeited) {
+          console.log(
+            `[missedPayments] forfeited slot ${forfeit.slotNumber} (round ${forfeit.roundNumber}) for userId=${m.userId}`,
+          );
+        }
+      } catch (err) {
+        console.error(
+          `[missedPayments] forfeitNextSlot failed for userId=${m.userId}:`,
+          (err as Error).message,
+        );
+      }
+    }),
+  );
+
   // --- Step 3: classify + enqueue recomputes ---
   // Deduplicate members (a member could theoretically appear multiple times).
   const seen = new Set<string>();
@@ -187,6 +251,7 @@ export async function detectMissedPayments(): Promise<MissedPayment[]> {
         .filter((c) => ["confirmed", "cured", "paid_out"].includes(c.status))
         .map((c) => c.contributorId),
     );
+    if (!round.dueDate) continue;
     const daysOverdue = Math.max(
       0,
       Math.floor((now.getTime() - round.dueDate.getTime()) / (24 * 60 * 60 * 1000)),
@@ -210,7 +275,7 @@ export async function detectMissedPayments(): Promise<MissedPayment[]> {
         round: {
           id: round.id,
           roundNumber: round.roundNumber,
-          dueDate: round.dueDate,
+          dueDate: round.dueDate!,
           daysOverdue,
         },
       });
@@ -234,6 +299,32 @@ export async function alertMissedPayment(entry: MissedPayment, actorId: string):
   );
 
   await sendSMS(entry.member.phoneNumber, lateMsg);
+
+  // If a payout slot was forfeited in this same job run, send a second SMS.
+  try {
+    const forfeitedSlot = await prisma.payoutSchedule.findFirst({
+      where: {
+        groupId: entry.group.id,
+        userId: entry.member.userId,
+        status: 'forfeited',
+        updatedAt: { gte: new Date(Date.now() - 60 * 1000) },
+      },
+    });
+    if (forfeitedSlot) {
+      const user = await prisma.user.findUnique({
+        where: { id: entry.member.userId },
+        select: { currentScore: true },
+      });
+      const reliabilityPct = Math.round((user?.currentScore ?? 600) / 10);
+      await sendSMS(
+        entry.member.phoneNumber,
+        `Your next payout slot (Round ${forfeitedSlot.roundNumber}) has been forfeited due to a missed payment. Your reliability score is now ${reliabilityPct}%.`,
+      );
+    }
+  } catch (err) {
+    console.error('[missedPayments] forfeiture SMS failed:', err);
+  }
+
   await sendSMS(entry.group.admin.phoneNumber, adminMsg);
 
   const metadata: Prisma.InputJsonValue = {
@@ -342,6 +433,8 @@ export async function resendReminder(
   const member = await prisma.user.findUnique({ where: { id: userId } });
   if (!member) throw new Error("Member not found");
 
+  if (!round.dueDate) throw new Error('Round has no due date');
+
   const daysOverdue = Math.max(
     0,
     Math.floor((Date.now() - round.dueDate.getTime()) / (24 * 60 * 60 * 1000)),
@@ -364,7 +457,7 @@ export async function resendReminder(
     round: {
       id: round.id,
       roundNumber: round.roundNumber,
-      dueDate: round.dueDate,
+      dueDate: round.dueDate!,
       daysOverdue,
     },
   };

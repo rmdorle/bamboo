@@ -109,6 +109,7 @@ enum RoundStatus {
   pending
   active
   completed
+  forfeited
 }
 
 enum PaymentMethod {
@@ -450,6 +451,8 @@ model User {
   recordedCommunications     CommunicationEvent[] @relation("RecordedByUser")
   sentTransfers              DirectTransfer[]     @relation("SentTransfers")
   receivedTransfers          DirectTransfer[]     @relation("ReceivedTransfers")
+  payoutSchedules            PayoutSchedule[]
+  payouts                    Payout[]
 
   @@map("users")
 }
@@ -516,6 +519,7 @@ model SusuGroup {
   visibility         GroupVisibility  @default(private)
   joinDeadline       DateTime?
   recurring          Boolean          @default(false)
+  slotsPerMember     Int              @default(1)
   durationMonths     Int?
   pausedAt           DateTime?
   pauseReason        String?
@@ -531,6 +535,7 @@ model SusuGroup {
   ledgerEntries        LedgerEntry[]
   memberAgreements     MemberAgreement[]
   communicationEvents  CommunicationEvent[]
+  payoutSchedules      PayoutSchedule[]
 
   @@map("susu_groups")
 }
@@ -617,8 +622,8 @@ model SusuRound {
   id             String      @id @default(uuid()) @db.Uuid
   groupId        String      @db.Uuid
   roundNumber    Int
-  recipientId    String      @db.Uuid
-  dueDate        DateTime
+  recipientId    String?     @db.Uuid
+  dueDate        DateTime?
   /// Set in the same transaction that flips status → completed. Backfilled
   /// from dueDate for historical rows (see migration 20260416190000).
   completedAt    DateTime?
@@ -627,9 +632,10 @@ model SusuRound {
   status         RoundStatus @default(pending)
 
   group         SusuGroup      @relation(fields: [groupId], references: [id])
-  recipient     User           @relation("RoundRecipient", fields: [recipientId], references: [id])
+  recipient     User?          @relation("RoundRecipient", fields: [recipientId], references: [id])
   contributions Contribution[]
   notifications Notification[]
+  payout        Payout?
 
   @@unique([groupId, roundNumber])
   @@map("susu_rounds")
@@ -918,4 +924,58 @@ model ScoreRecomputeJob {
   @@index([status, priority, enqueuedAt])
   @@index([userId])
   @@map("score_recompute_jobs")
+}
+
+// ============================================================================
+// Payout Schedule & Payout
+// ============================================================================
+
+model PayoutSchedule {
+  id          String               @id @default(uuid()) @db.Uuid
+  groupId     String               @db.Uuid
+  userId      String               @db.Uuid
+  slotNumber  Int
+  roundNumber Int
+  status      PayoutScheduleStatus @default(scheduled)
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  group SusuGroup @relation(fields: [groupId], references: [id])
+  user  User      @relation(fields: [userId], references: [id])
+
+  @@unique([groupId, roundNumber])
+  @@unique([groupId, userId, slotNumber])
+  @@index([groupId])
+  @@index([userId])
+  @@map("payout_schedules")
+}
+
+enum PayoutScheduleStatus {
+  scheduled
+  completed
+  forfeited
+}
+
+model Payout {
+  id                  String       @id @default(uuid()) @db.Uuid
+  roundId             String       @unique @db.Uuid
+  recipientId         String       @db.Uuid
+  grossAmount         Decimal      @db.Decimal(12, 2)
+  bambooWithdrawalFee Decimal      @db.Decimal(12, 2)
+  netAmount           Decimal      @db.Decimal(12, 2)
+  status              PayoutStatus @default(pending)
+  releasedAt          DateTime?
+  createdAt           DateTime     @default(now())
+
+  round     SusuRound @relation(fields: [roundId], references: [id])
+  recipient User      @relation(fields: [recipientId], references: [id])
+
+  @@index([recipientId])
+  @@map("payouts")
+}
+
+enum PayoutStatus {
+  pending
+  released
+  failed
 }
