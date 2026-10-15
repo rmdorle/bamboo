@@ -21,6 +21,9 @@ export interface AuthUser {
   role: string;
   kycStatus: string;
   circleScoreId: string | null;
+  mobileMoneyProvider: "orange" | "lonestar" | "both";
+  orangeMoneyNumber: string | null;
+  lonestarNumber: string | null;
   createdAt: string;
 }
 
@@ -55,6 +58,11 @@ interface AuthState {
   signInWithApple: (credential: AppleCredentialPayload) => Promise<void>;
   signOut: () => Promise<void>;
   refreshUser: () => Promise<void>;
+  linkMobileMoney: (data: {
+    provider: "orange" | "lonestar" | "both";
+    orangeMoneyNumber?: string | null;
+    lonestarNumber?: string | null;
+  }) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthState | undefined>(undefined);
@@ -73,8 +81,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!token) return;
       const res = await api.get<{ data: AuthUser }>("/auth/me");
       setUser(res.data.data);
-    } catch {
-      await removeToken();
+    } catch (e: unknown) {
+      // Only clear the token on an auth failure (401/403).
+      // Network errors (no response) leave the token intact so the user
+      // is not signed out just because they're temporarily offline.
+      const status = (e as { response?: { status?: number } })?.response?.status;
+      if (status === 401 || status === 403) {
+        await removeToken();
+      }
     }
   };
 
@@ -136,8 +150,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(res.data.data);
   };
 
+  const linkMobileMoney = async (data: {
+    provider: "orange" | "lonestar" | "both";
+    orangeMoneyNumber?: string | null;
+    lonestarNumber?: string | null;
+  }) => {
+    await api.patch("/account/profile", {
+      mobileMoneyProvider: data.provider,
+      orangeMoneyNumber: data.orangeMoneyNumber ?? null,
+      lonestarNumber: data.lonestarNumber ?? null,
+    });
+    await refreshUser();
+  };
+
   return (
-    <AuthContext.Provider value={{ user, loading, sendOTP, verifyOTP, signInWithApple, signOut, refreshUser }}>
+    <AuthContext.Provider value={{ user, loading, sendOTP, verifyOTP, signInWithApple, signOut, refreshUser, linkMobileMoney }}>
       {children}
     </AuthContext.Provider>
   );

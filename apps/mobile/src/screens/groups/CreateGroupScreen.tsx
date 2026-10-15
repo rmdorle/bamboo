@@ -55,6 +55,7 @@ export function CreateGroupScreen() {
   const [visibility, setVisibility] = useState<"private" | "public">("private");
   const [recurring, setRecurring] = useState(false);
   const [durationMonths, setDurationMonths] = useState(3);
+  const [slotsPerMember, setSlotsPerMember] = useState(1);
   const [formError, setFormError] = useState<string | null>(null);
 
   const mutation = useMutation({
@@ -69,6 +70,7 @@ export function CreateGroupScreen() {
         recurring,
       };
       if (recurring) payload["durationMonths"] = durationMonths;
+      if (slotsPerMember > 1) payload["slotsPerMember"] = slotsPerMember;
       const res = await api.post<{ data: { id: string } }>("/groups", payload);
       return res.data.data;
     },
@@ -85,7 +87,10 @@ export function CreateGroupScreen() {
   });
 
   const canSubmit =
-    name.trim().length >= 2 && Number(amount) > 0 && Number(maxMembers) >= 2;
+    name.trim().length >= 2 &&
+    Number(amount) > 0 &&
+    Number(maxMembers) >= 2 &&
+    Number(maxMembers) <= 20;
 
   const inputStyle = { backgroundColor: colors.bgSurface, borderColor: colors.border, color: colors.textPrimary };
   const segStyle = (active: boolean) => ({
@@ -202,6 +207,20 @@ export function CreateGroupScreen() {
             />
           </View>
 
+          <FieldLabel text={text}>Payout slots per member</FieldLabel>
+          <View style={styles.segmentRow}>
+            {([1, 3, 4, 5] as const).map((n) => (
+              <TouchableOpacity key={n} style={segStyle(slotsPerMember === n)} onPress={() => setSlotsPerMember(n)} activeOpacity={0.8}>
+                <Text style={{ color: slotsPerMember === n ? "#000" : colors.textMuted, fontSize: 13, fontFamily: slotsPerMember === n ? FONT_BOLD : FONT_MEDIUM }}>{n}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          <Text style={[text.caption, { marginTop: spacing.xs, marginBottom: spacing.sm }]}>
+            {slotsPerMember === 1
+              ? "Standard circle — each member receives one payout."
+              : `Multi-slot — each member receives ${slotsPerMember} payouts across ${slotsPerMember} × ${maxMembers || "N"} rounds.`}
+          </Text>
+
           {recurring && (
             <>
               <FieldLabel text={text}>Duration (months)</FieldLabel>
@@ -213,6 +232,18 @@ export function CreateGroupScreen() {
                 ))}
               </View>
             </>
+          )}
+
+          {Number(amount) > 0 && Number(maxMembers) >= 2 && (
+            <PayoutPreview
+              amount={amount}
+              currency={currency}
+              maxMembers={maxMembers}
+              frequency={frequency}
+              slotsPerMember={slotsPerMember}
+              colors={colors}
+              text={text}
+            />
           )}
 
           <TouchableOpacity
@@ -240,6 +271,239 @@ function FieldLabel({ children, text }: { children: React.ReactNode; text: Retur
     </Text>
   );
 }
+
+// ─── Payout Preview ──────────────────────────────────────────────────────────
+
+const FREQ_DAYS: Record<Frequency, number> = { weekly: 7, biweekly: 14, monthly: 30 };
+const FREQ_PERIOD: Record<Frequency, string> = { weekly: "week", biweekly: "2 weeks", monthly: "month" };
+
+function fmtAmt(v: number): string {
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
+  if (v >= 1_000) return `${Math.round(v / 1_000)}k`;
+  return v.toLocaleString();
+}
+
+interface PreviewProps {
+  amount: string;
+  currency: Currency;
+  maxMembers: string;
+  frequency: Frequency;
+  slotsPerMember: number;
+  colors: ReturnType<typeof import("../../context/ThemeContext").useTheme>["colors"];
+  text: ReturnType<typeof getTextStyles>;
+}
+
+function PayoutPreview({ amount, currency, maxMembers, frequency, slotsPerMember, colors, text }: PreviewProps) {
+  const n = Math.min(20, Math.max(2, Number(maxMembers) || 2));
+  const amt = Number(amount) || 0;
+  const payoutPerRound = amt * n;
+  const totalRounds = n * slotsPerMember;
+  const cycleDays = totalRounds * FREQ_DAYS[frequency];
+  const cycleMonths = Math.round(cycleDays / 30) || 1;
+
+  const showFullTable = n <= 6 && slotsPerMember === 1;
+  const showCondensed = n > 6 && slotsPerMember === 1;
+  const showSlots = slotsPerMember > 1;
+
+  return (
+    <View style={[pvStyles.card, { borderColor: colors.green + "55" }]}>
+      {/* Header */}
+      <View style={[pvStyles.cardHeader, { backgroundColor: colors.green + "18" }]}>
+        <Text style={{ fontSize: 10, fontFamily: FONT_BOLD, letterSpacing: 1.2, color: colors.green }}>
+          CIRCLE PREVIEW
+        </Text>
+      </View>
+
+      {/* Summary stats */}
+      <View style={[pvStyles.statsRow, { backgroundColor: colors.bgSurface }]}>
+        <PreviewStat label="Members" value={String(n)} colors={colors} />
+        <View style={[pvStyles.statDivider, { backgroundColor: colors.border }]} />
+        <PreviewStat label="Per payout" value={`${currency} ${fmtAmt(payoutPerRound)}`} colors={colors} accent />
+        <View style={[pvStyles.statDivider, { backgroundColor: colors.border }]} />
+        <PreviewStat label="Rounds" value={String(totalRounds)} colors={colors} />
+      </View>
+
+      {/* Context line */}
+      <View style={{ backgroundColor: colors.bgSurface, paddingHorizontal: spacing.md, paddingBottom: spacing.md }}>
+        <Text style={{ fontSize: 12, color: colors.textMuted }}>
+          Every {FREQ_PERIOD[frequency]}, one member collects the full pot.
+          {" "}Full cycle completes in ~{cycleMonths} month{cycleMonths !== 1 ? "s" : ""}.
+        </Text>
+      </View>
+
+      {/* Full round table (≤6 members, 1 slot) */}
+      {showFullTable && (
+        <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }}>
+          <View style={[pvStyles.tableHeader, { backgroundColor: colors.bgBase }]}>
+            <Text style={[pvStyles.colHead, { color: colors.textMuted, width: 40 }]}>RND</Text>
+            <Text style={[pvStyles.colHead, { color: colors.textMuted, flex: 1 }]}>RECIPIENT</Text>
+            <Text style={[pvStyles.colHead, { color: colors.textMuted }]}>COLLECTS</Text>
+          </View>
+          {Array.from({ length: n }, (_, i) => (
+            <View
+              key={i}
+              style={[
+                pvStyles.tableRow,
+                {
+                  backgroundColor: i === 0 ? colors.bgAccentMuted : colors.bgBase,
+                  borderBottomWidth: i < n - 1 ? StyleSheet.hairlineWidth : 0,
+                  borderBottomColor: colors.borderSubtle,
+                },
+              ]}
+            >
+              <Text style={{ width: 40, fontSize: 13, fontFamily: FONT_BOLD, color: colors.textMuted }}>
+                R{i + 1}
+              </Text>
+              <Text style={{ flex: 1, fontSize: 13, fontFamily: FONT_MEDIUM, color: i === 0 ? colors.green : colors.textPrimary }}>
+                {i === 0 ? "You (pos. 1)" : `Member ${i + 1}`}
+              </Text>
+              <Text style={{ fontSize: 13, fontFamily: FONT_BOLD, color: i === 0 ? colors.green : colors.textPrimary }}>
+                {currency} {fmtAmt(payoutPerRound)}
+              </Text>
+            </View>
+          ))}
+        </View>
+      )}
+
+      {/* Condensed summary for large single-slot groups */}
+      {showCondensed && (
+        <View style={[pvStyles.condensed, { backgroundColor: colors.bgBase, borderTopColor: colors.border }]}>
+          <Text style={{ fontSize: 13, fontFamily: FONT_MEDIUM, color: colors.textPrimary }}>
+            {n} rounds · one member per round
+          </Text>
+          <Text style={[text.caption, { marginTop: 4 }]}>
+            Each member collects {currency} {fmtAmt(payoutPerRound)} once over ~{cycleMonths} months.
+          </Text>
+        </View>
+      )}
+
+      {/* Slot grid for multi-slot groups */}
+      {showSlots && (
+        <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }}>
+          {Array.from({ length: slotsPerMember }, (_, s) => {
+            const rStart = s * n + 1;
+            const rEnd = (s + 1) * n;
+            return (
+              <View
+                key={s}
+                style={[
+                  pvStyles.slotRow,
+                  {
+                    borderBottomWidth: s < slotsPerMember - 1 ? StyleSheet.hairlineWidth : 0,
+                    borderBottomColor: colors.borderSubtle,
+                    backgroundColor: colors.bgBase,
+                  },
+                ]}
+              >
+                <View style={[pvStyles.slotBadge, { backgroundColor: colors.green + "22" }]}>
+                  <Text style={{ fontSize: 12, fontFamily: FONT_BOLD, color: colors.green }}>{s + 1}</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 13, fontFamily: FONT_MEDIUM, color: colors.textPrimary }}>
+                    Slot {s + 1} · Rounds {rStart}–{rEnd}
+                  </Text>
+                  <Text style={[text.caption, { marginTop: 2 }]}>
+                    All {n} members receive {currency} {fmtAmt(payoutPerRound)} once
+                  </Text>
+                </View>
+              </View>
+            );
+          })}
+        </View>
+      )}
+
+      {/* Footer */}
+      <View style={[pvStyles.footer, { backgroundColor: colors.bgSurface, borderTopColor: colors.border }]}>
+        <Text style={{ fontSize: 11, color: colors.textMuted, fontStyle: "italic" }}>
+          Payout order is randomized when you activate the circle.
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+function PreviewStat({ label, value, colors, accent }: {
+  label: string;
+  value: string;
+  colors: PreviewProps["colors"];
+  accent?: boolean;
+}) {
+  return (
+    <View style={{ flex: 1, alignItems: "center", paddingVertical: spacing.sm }}>
+      <Text style={{ fontSize: 10, fontFamily: FONT_BOLD, color: colors.textMuted, letterSpacing: 0.8, textTransform: "uppercase", marginBottom: 4 }}>
+        {label}
+      </Text>
+      <Text style={{ fontSize: 15, fontFamily: FONT_BOLD, color: accent ? colors.green : colors.textPrimary }}>
+        {value}
+      </Text>
+    </View>
+  );
+}
+
+const pvStyles = StyleSheet.create({
+  card: {
+    marginTop: spacing.xl,
+    borderRadius: radii.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
+  },
+  cardHeader: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  statsRow: {
+    flexDirection: "row",
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.sm,
+  },
+  statDivider: {
+    width: StyleSheet.hairlineWidth,
+    marginVertical: 4,
+  },
+  tableHeader: {
+    flexDirection: "row",
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs + 2,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  colHead: {
+    fontSize: 10,
+    fontFamily: FONT_BOLD,
+    letterSpacing: 0.8,
+  },
+  tableRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: spacing.md,
+    paddingVertical: 11,
+  },
+  condensed: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    padding: spacing.md,
+  },
+  slotRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+  },
+  slotBadge: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  footer: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+});
+
+// ─── Form styles ──────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
   errorBox: {

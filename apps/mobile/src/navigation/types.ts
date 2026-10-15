@@ -33,5 +33,6 @@ export type AppTabParamList = {
 
 export type RootStackParamList = {
   Login: undefined;
+  LinkMobileMoney: undefined;
   App: NavigatorScreenParams<AppTabParamList>;
 };

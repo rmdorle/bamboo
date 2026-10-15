@@ -27,6 +27,7 @@ interface ContributionHistoryItem {
   paidAt: string | null;
   transactionRef: string | null;
   paymentMethod: string | null;
+  latenessRatio: number | null;
   round: {
     id: string;
     roundNumber: number;
@@ -44,7 +45,7 @@ async function fetchDashboard(): Promise<DashboardData> {
   return res.data.data;
 }
 
-type FilterTab = "all" | "confirmed" | "pending";
+type FilterTab = "all" | "confirmed" | "pending" | "missed";
 
 function groupByDate(items: ContributionHistoryItem[]) {
   const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -131,7 +132,7 @@ export function PaymentsScreen() {
 
       {/* Filter pills */}
       <View style={{ flexDirection: "row", gap: spacing.sm, paddingHorizontal: spacing.lg, paddingBottom: spacing.md }}>
-        {(["all", "confirmed", "pending"] as FilterTab[]).map((f) => (
+        {(["all", "confirmed", "pending", "missed"] as FilterTab[]).map((f) => (
           <TouchableOpacity
             key={f}
             style={[
@@ -226,11 +227,12 @@ function PaymentRowContent({ item }: { item: ContributionHistoryItem; isLast: bo
   const { colors } = useTheme();
   const text = getTextStyles(colors);
   const rate = useExchangeRate();
-  const isConfirmed = item.status === "confirmed";
+  const isMissed = item.status === "missed";
+  const isConfirmed = item.status === "confirmed" || item.status === "paid_out";
 
-  const iconBg = isConfirmed ? colors.bgAccentMuted : colors.bgAction;
-  const iconFg = isConfirmed ? colors.green : colors.amber;
-  const amountColor = isConfirmed ? colors.green : colors.amber;
+  const iconBg = isConfirmed ? colors.bgAccentMuted : isMissed ? "rgba(226,75,74,0.12)" : colors.bgAction;
+  const iconFg = isConfirmed ? colors.green : isMissed ? colors.red : colors.amber;
+  const amountColor = isConfirmed ? colors.green : isMissed ? colors.red : colors.amber;
 
   return (
     <>
@@ -245,6 +247,11 @@ function PaymentRowContent({ item }: { item: ContributionHistoryItem; isLast: bo
           Round {item.round.roundNumber}
           {item.transactionRef ? `  ·  ${item.transactionRef.slice(0, 12)}…` : ""}
         </Text>
+        {item.latenessRatio !== null && item.latenessRatio !== undefined && item.latenessRatio > 0 && (
+          <Text style={{ color: colors.amber, fontSize: 11, marginTop: 2 }}>
+            {Math.round(item.latenessRatio * 100)}% late
+          </Text>
+        )}
         {item.status === "pending" && (
           <TouchableOpacity
             style={{ marginTop: spacing.xs, backgroundColor: colors.green, paddingHorizontal: spacing.sm, paddingVertical: 4, borderRadius: radii.sm, alignSelf: "flex-start" }}

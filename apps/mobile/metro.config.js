@@ -13,6 +13,7 @@ config.resolver.unstable_enableSymlinks = true;
 // and causes Metro to index thousands of irrelevant files on every cold start.
 config.watchFolders = [
   path.resolve(workspaceRoot, "node_modules"),
+  path.resolve(workspaceRoot, "packages/shared"),
 ];
 
 config.resolver.nodeModulesPaths = [
