@@ -21,7 +21,7 @@
 
 import { Router } from 'express';
 import { z } from 'zod';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { authenticate } from '../middleware/authenticate.js';
 import { prisma } from '../lib/prisma.js';
 import {
@@ -42,7 +42,7 @@ const userIdSchema = z.object({
 const recomputeRateLimit = rateLimit({
   windowMs: 5 * 60 * 1000,
   max: 1,
-  keyGenerator: (req) => req.user?.id ?? (req.ip ?? 'unknown'),
+  keyGenerator: (req) => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown', 64),
   message: { error: 'Recompute rate limit: try again in 5 minutes', code: 429 },
   standardHeaders: true,
   legacyHeaders: false,
@@ -106,7 +106,7 @@ async function hasPendingInviteContext(requesterId: string, targetId: string): P
 const byPhoneRateLimit = rateLimit({
   windowMs: 60 * 1000,          // 1 minute
   max: 30,                       // 30 req/min
-  keyGenerator: (req) => `by-phone:${req.user?.id ?? req.ip ?? 'unknown'}`,
+  keyGenerator: (req) => `by-phone:${req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown', 64)}`,
   message: { error: 'Too many lookups. Try again in a minute.', code: 429 },
   standardHeaders: true,
   legacyHeaders: false,
