@@ -1,0 +1,54 @@
+# Bamboo API — Fly.io configuration
+# Docs: https://fly.io/docs/reference/configuration/
+#
+# Deploy:   flyctl deploy
+# Logs:     flyctl logs --app bamboo-api
+# Status:   flyctl status --app bamboo-api
+# Rollback: flyctl deploy --image registry.fly.io/bamboo-api:deployment-XYZ
+
+app            = "bamboo-api"
+primary_region = "jnb"          # Johannesburg — closest Fly region to Liberia
+
+[build]
+  # Build context is repo root — required for pnpm workspace + packages/shared.
+  # flyctl deploy always runs from the repo root and sends it as the build context.
+  dockerfile = "apps/api/Dockerfile"
+
+[deploy]
+  # Runs ONCE per deploy on a separate ephemeral machine, BEFORE any app machine
+  # starts. Prisma migrate deploy is idempotent and safe to re-run on every deploy.
+  # Working directory in the container is /repo/apps/api (set by WORKDIR in Dockerfile).
+  release_command = "node_modules/.bin/prisma migrate deploy"
+
+[env]
+  NODE_ENV       = "production"
+  PORT           = "3001"
+  CORS_ORIGIN    = "https://www.bamboo-tech.net"
+  APP_PUBLIC_URL = "https://www.bamboo-tech.net"
+  # Swap to "mtnliberia" when moving from sandbox to live MTN credentials
+  MTN_TARGET_ENV = "sandbox"
+
+[http_service]
+  internal_port        = 3001
+  force_https          = true
+  auto_stop_machines   = false   # financial app — no cold starts, ever
+  auto_start_machines  = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type       = "requests"
+    soft_limit = 200
+    hard_limit = 250
+
+  [[http_service.checks]]
+    grace_period = "30s"         # allow 30s for server + migration to complete
+    interval     = "30s"
+    method       = "GET"
+    path         = "/api/v1/health"
+    protocol     = "http"
+    timeout      = "5s"
+
+[[vm]]
+  cpu_kind  = "shared"
+  cpus      = 1                  # shared-cpu-1x — scale up when you see pressure
+  memory_mb = 512                # 512 MB RAM

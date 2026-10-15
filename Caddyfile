@@ -1,13 +1,17 @@
 # Bamboo — Caddy reverse proxy configuration
 #
-# Replace bamboo.example.com with your actual domain before deploying.
-# Caddy obtains TLS certificates from Let's Encrypt automatically — your
-# domain must be pointed at this server's IP before first start.
+# Caddy obtains and auto-renews TLS certificates from Let's Encrypt.
+# Your domain must point at this server's IP before first start.
 #
-# To reload config without restarting:
+# Reload config without restarting:
 #   docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
 
-bamboo.example.com {
+# Redirect bare apex to www (canonical)
+bamboo-tech.net {
+    redir https://www.bamboo-tech.net{uri} permanent
+}
+
+www.bamboo-tech.net {
 
     reverse_proxy api:3001
 
@@ -25,15 +29,6 @@ bamboo.example.com {
         -Server
         # Permissions policy (disable sensitive browser features)
         Permissions-Policy "geolocation=(), microphone=(), camera=()"
-    }
-
-    # Pass /health through without logging to reduce noise
-    @health path /api/v1/health
-    handle @health {
-        reverse_proxy api:3001
-        log {
-            output discard
-        }
     }
 
     log {

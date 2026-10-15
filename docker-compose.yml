@@ -15,7 +15,6 @@ services:
     build:
       context: .                          # repo root — pnpm workspace needs it
       dockerfile: apps/api/Dockerfile
-    image: bamboo-api:local               # overridden by deploy workflow
     env_file: .env
     environment:
       # These override .env so internal Docker hostnames are used for networking.
