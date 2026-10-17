@@ -1,0 +1,8 @@
+{
+	"mcpServers": {
+		"Tola Wallet Documentation": {
+			"type": "http",
+			"url": "https://www.tolamobile.io/mcp"
+		}
+	}
+}

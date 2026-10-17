@@ -1,12 +1,18 @@
 import { prisma } from "../lib/prisma.js";
 import type { Currency, PaymentMethod, Prisma } from "@prisma/client";
 import { sendSMS, templates } from "./sms.service.js";
+import { maybeTriggerPayout } from "./payout.service.js";
 
 /**
- * Fire SMS side-effects after a contribution becomes confirmed. Runs outside
+ * Side effects after a contribution becomes confirmed (or cured). Runs outside
  * the write transaction so a notification failure never rolls back the ledger.
  * - Always: notify the contributor their payment was confirmed.
- * - When round is fully collected: notify the recipient of the payout.
+ * - Then: hand the round to the payout engine, which pays out only if every
+ *   active member has paid. The recipient is told when the money lands
+ *   (payout.service finalizePayout), not here.
+ *
+ * This used to mark the round completed itself, which made disburse_payout
+ * refuse the round as "already completed": the recipient was never paid.
  */
 export async function fireConfirmedSideEffects(contributionId: string): Promise<void> {
   try {
@@ -17,12 +23,11 @@ export async function fireConfirmedSideEffects(contributionId: string): Promise<
         round: {
           include: {
             group: { select: { name: true, currency: true } },
-            recipient: { select: { phoneNumber: true, displayName: true } },
           },
         },
       },
     });
-    if (!c || c.status !== "confirmed") return;
+    if (!c || (c.status !== "confirmed" && c.status !== "cured")) return;
 
     await sendSMS(
       c.contributor.phoneNumber,
@@ -35,27 +40,7 @@ export async function fireConfirmedSideEffects(contributionId: string): Promise<
       ),
     );
 
-    const totalCollected = Number(c.round.totalCollected);
-    const totalExpected = Number(c.round.totalExpected);
-    const justCompleted = totalCollected >= totalExpected && totalExpected > 0;
-
-    if (justCompleted && c.round.status !== "completed") {
-      // Mark the round completed so we only fire the payout SMS once.
-      await prisma.susuRound.update({
-        where: { id: c.roundId },
-        data: { status: "completed" },
-      });
-      await sendSMS(
-        c.round.recipient.phoneNumber,
-        templates.roundPayout(
-          c.round.recipient.displayName,
-          totalCollected,
-          c.round.group.currency,
-          c.round.group.name,
-          c.transactionRef ?? `R${c.round.roundNumber}`,
-        ),
-      );
-    }
+    await maybeTriggerPayout(c.roundId, "contribution_confirmed");
   } catch (err) {
     console.error("[sms] fireConfirmedSideEffects failed:", err);
   }
@@ -118,6 +103,16 @@ export async function recordContribution(adminId: string, data: RecordContributi
     }
 
     const status = isMobileMoney ? "confirmed" : "pending";
+    const paidAt = status === "confirmed" ? new Date() : null;
+
+    let latenessRatio: number | null = null;
+    if (paidAt !== null && round.dueDate !== null) {
+      const frequencyDays = ({ weekly: 7, biweekly: 14, monthly: 30 } as Record<string, number>)[group.frequency] ?? 30;
+      const msPerDay = 1000 * 60 * 60 * 24;
+      latenessRatio = paidAt <= round.dueDate
+        ? 0.0
+        : Math.min(1.0, (paidAt.getTime() - round.dueDate.getTime()) / (frequencyDays * msPerDay));
+    }
 
     const contribution = await tx.contribution.create({
       data: {
@@ -128,7 +123,8 @@ export async function recordContribution(adminId: string, data: RecordContributi
         paymentMethod: data.paymentMethod,
         transactionRef: data.transactionRef?.trim() || null,
         status,
-        paidAt: status === "confirmed" ? new Date() : null,
+        paidAt,
+        latenessRatio,
       },
     });
 
@@ -168,7 +164,7 @@ export async function confirmContribution(adminId: string, contributionId: strin
     });
     if (!contribution) throw new Error("Contribution not found");
 
-    await assertGroupAdmin(tx, contribution.round.groupId, adminId);
+    const group = await assertGroupAdmin(tx, contribution.round.groupId, adminId);
 
     if (contribution.status === "confirmed") {
       throw new Error("Contribution is already confirmed");
@@ -177,9 +173,24 @@ export async function confirmContribution(adminId: string, contributionId: strin
       throw new Error("Paid-out contributions cannot be re-confirmed");
     }
 
+    const paidAt = new Date();
+
+    let latenessRatio: number | null = null;
+    let cureTimeHours: number | null = null;
+    if (contribution.round.dueDate !== null) {
+      const frequencyDays = ({ weekly: 7, biweekly: 14, monthly: 30 } as Record<string, number>)[group.frequency] ?? 30;
+      const msPerDay = 1000 * 60 * 60 * 24;
+      latenessRatio = paidAt <= contribution.round.dueDate
+        ? 0.0
+        : Math.min(1.0, (paidAt.getTime() - contribution.round.dueDate.getTime()) / (frequencyDays * msPerDay));
+      cureTimeHours = paidAt > contribution.round.dueDate
+        ? Math.ceil((paidAt.getTime() - contribution.round.dueDate.getTime()) / (1000 * 60 * 60))
+        : null;
+    }
+
     const updated = await tx.contribution.update({
       where: { id: contributionId },
-      data: { status: "confirmed", paidAt: new Date() },
+      data: { status: "confirmed", paidAt, latenessRatio, cureTimeHours },
     });
 
     const round = await tx.susuRound.update({

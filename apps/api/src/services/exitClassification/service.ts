@@ -86,20 +86,22 @@ async function loadClassificationInput(
     },
     payments: contributions.map((c) => ({
       id: c.id,
-      dueDate: c.round.dueDate,
+      dueDate: c.round.dueDate!,
       paidAt: c.paidAt,
       status: c.status as import('./types.js').ContributionStatus,
       // Use current group.pausedAt as a proxy for historical pause state.
       // Full pause-history tracking is deferred to a future schema migration.
       groupPausedAt: row.group.pausedAt,
     })),
-    rounds: row.group.rounds.map((r) => ({
-      id: r.id,
-      roundNumber: r.roundNumber,
-      recipientId: r.recipientId,
-      dueDate: r.dueDate,
-      status: r.status as 'pending' | 'active' | 'completed',
-    })),
+    rounds: row.group.rounds
+      .filter((r) => r.dueDate !== null && r.recipientId !== null)
+      .map((r) => ({
+        id: r.id,
+        roundNumber: r.roundNumber,
+        recipientId: r.recipientId!,
+        dueDate: r.dueDate!,
+        status: r.status as 'pending' | 'active' | 'completed' | 'forfeited',
+      })),
     communications: communications.map((c) => ({
       id: c.id,
       userId: c.userId,

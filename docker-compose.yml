@@ -1,18 +1,90 @@
-# Local development only — do NOT reuse these credentials in production.
-# Override via environment variables or docker-compose.override.yml.
+# Bamboo — production Docker Compose
+# Replaces the old dev-only Postgres stub.
+#
+# First-time setup:
+#   cp .env.example .env   # then fill in real values
+#   docker compose up -d
+#
+# For local dev port exposure (pgAdmin, redis-cli, etc.):
+#   cp docker-compose.override.yml.example docker-compose.override.yml
+
 services:
-  postgres:
-    image: postgres:16
-    container_name: bamboo_postgres
-    restart: unless-stopped
-    ports:
-      - "5432:5432"
+
+  # ── API server ──────────────────────────────────────────────────────────────
+  api:
+    build:
+      context: .                          # repo root — pnpm workspace needs it
+      dockerfile: apps/api/Dockerfile
+    env_file: .env
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-bamboo_dev}
-      POSTGRES_USER: ${POSTGRES_USER:-bamboo}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bamboo_local}
+      # These override .env so internal Docker hostnames are used for networking.
+      # DATABASE_URL and REDIS_URL in .env are used for external/dev connections;
+      # inside Compose the services are reachable by service name.
+      DATABASE_URL: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}"
+      REDIS_URL: "redis://redis:6379"
+      NODE_ENV: "production"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3001/api/v1/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  # ── PostgreSQL 16 ───────────────────────────────────────────────────────────
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB:       ${POSTGRES_DB}
+      POSTGRES_USER:     ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
-      - bamboo_pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql/data
+    # No published ports — db is internal only.
+    # To access locally, use docker-compose.override.yml.
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Redis 7 ─────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    volumes:
+      - redisdata:/data
+    # No published ports — redis is internal only.
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  # ── Caddy reverse proxy + automatic HTTPS ───────────────────────────────────
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"    # HTTP/3
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+    restart: unless-stopped
 
 volumes:
-  bamboo_pgdata:
+  pgdata:
+  redisdata:
+  caddy_data:
+  caddy_config:

@@ -34,7 +34,7 @@
  *     (unless --force is passed).
  */
 
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, CircleTier } from '@prisma/client';
 import { computeAndPersistScore, calculateCircleScore } from '../services/circleScore/circleScore.service.js';
 import { fetchScoringInputs } from '../services/circleScore/repository.js';
 
@@ -137,7 +137,7 @@ async function writePreBackfillSnapshot(userId: string, currentScore: number): P
       userId,
       inputsHash: PRE_BACKFILL_HASH,
       score: currentScore,
-      tier: scoreTier(currentScore),
+      tier: scoreTier(currentScore) as CircleTier,
       // Bucket columns are required (NOT NULL). Sentinel rows don't have
       // per-bucket breakdowns — use 0 as a placeholder. The breakdown JSON
       // and _isPreBackfillSnapshot flag identify this as a sentinel.

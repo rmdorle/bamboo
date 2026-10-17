@@ -6,6 +6,12 @@ import { startScoreRecomputeWorker } from "./scoreRecompute.worker.js";
 import { startExitClassificationCron } from "../services/exitClassification/cron.js";
 import { prisma } from "../lib/prisma.js";
 import { enqueueScoreRecompute } from "./scoreRecompute.enqueue.js";
+import {
+  runDailyReconciliationReport,
+  runPaymentReconciliation,
+} from "../services/reconciliation.service.js";
+import { applyPendingTolaEvents } from "../services/tolaEvents.service.js";
+import { startTolaEventConsumer } from "./tolaEvents.consumer.js";
 
 /** Nightly full recompute: enqueue users with activity in last 24h or a
  *  snapshot older than 7 days.  Capped at 100 enqueues per run to prevent
@@ -85,6 +91,32 @@ export function startJobs(): void {
     { timezone: "UTC" },
   );
 
+  // Every 2 minutes — settle in-flight collections, transfers and payouts
+  // against the providers' status APIs.
+  cron.schedule("*/2 * * * *", () => {
+    applyPendingTolaEvents()
+      .catch((err) => console.error("[tola.events] Re-apply sweep failed:", err))
+      .then(() => runPaymentReconciliation())
+      .catch((err) => {
+        console.error("[reconcile] Failed:", err);
+      });
+  });
+
+  // Tola Events API long-poll (only when TOLA_* credentials are set; one
+  // instance holds the stream lease).
+  startTolaEventConsumer();
+
+  // Daily at 06:00 UTC — payment invariant report (audit_logs: reconciliation.report).
+  cron.schedule(
+    "0 6 * * *",
+    () => {
+      runDailyReconciliationReport().catch((err) => {
+        console.error("[reconcile.report] Failed:", err);
+      });
+    },
+    { timezone: "UTC" },
+  );
+
   // Start the score recompute worker (polls every 5s).
   startScoreRecomputeWorker();
 
@@ -94,6 +126,7 @@ export function startJobs(): void {
   console.log(
     "[jobs] Scheduled: daily reminders 08:00 UTC, missed payments 09:00 UTC, " +
     "notification retry every minute, score nightly 03:00 UTC, " +
-    "score worker polling 5s, exit classification every 30 min",
+    "score worker polling 5s, exit classification every 30 min, " +
+    "payment reconciliation every 2 min, reconciliation report 06:00 UTC",
   );
 }

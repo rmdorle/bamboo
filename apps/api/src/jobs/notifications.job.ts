@@ -67,6 +67,7 @@ async function loadPendingMembers(): Promise<PendingMember[]> {
 
   const out: PendingMember[] = [];
   for (const round of rounds) {
+    if (!round.dueDate) continue;
     const confirmedSet = new Set(
       round.contributions
         .filter((c) => c.status === "confirmed" || c.status === "paid_out")
@@ -85,7 +86,7 @@ async function loadPendingMembers(): Promise<PendingMember[]> {
           id: round.id,
           groupId: round.groupId,
           roundNumber: round.roundNumber,
-          dueDate: round.dueDate,
+          dueDate: round.dueDate!,
         },
         group: {
           id: round.group.id,

@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { Router, urlencoded } from "express";
 import { z } from "zod";
 import {
@@ -12,6 +13,22 @@ const router = Router();
 // This sub-router takes its own body parser so it doesn't fight the global
 // express.json() that covers the rest of the API.
 router.use(urlencoded({ extended: false, limit: "16kb" }));
+
+/**
+ * The gateway does not sign its callbacks, and the body names the caller's
+ * phone number, so without a check anyone who finds this URL can read any
+ * member's circles and positions. Register the callback URL with
+ * ?token=<USSD_CALLBACK_TOKEN>; requests without the token are dropped.
+ */
+router.use((req, res, next) => {
+  const expected = process.env.USSD_CALLBACK_TOKEN;
+  if (!expected) return next();
+  const given = typeof req.query.token === "string" ? req.query.token : "";
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  if (a.length === b.length && crypto.timingSafeEqual(a, b)) return next();
+  res.status(403).type("text/plain").send("END Not authorised.");
+});
 
 const bodySchema = z.object({
   sessionId: z.string().min(1).max(128),
@@ -28,7 +45,7 @@ const bodySchema = z.object({
  * The response MUST stay under 182 characters (hard USSD limit on most
  * handsets); handleUssd trims defensively but we add a safety net here.
  */
-router.post("/", async (req, res, next) => {
+router.post("/", async (req, res) => {
   try {
     const body = bodySchema.parse(req.body);
 
@@ -56,7 +73,6 @@ router.post("/", async (req, res, next) => {
       .type("text/plain")
       .status(200)
       .send("END Sorry, something went wrong. Please dial again in a moment.");
-    next;
   }
 });
 

@@ -47,9 +47,11 @@ export async function enqueueScoreRecompute(
     // ON CONFLICT targets the partial index (userId WHERE status='pending').
     // GREATEST() keeps the higher priority; reason updates when priority wins.
     // xmax = 0 means the row was inserted, not updated (Postgres idiom).
+    // The id must be supplied here: Prisma's @default(uuid()) is client-side
+    // only, so raw SQL gets no default and a NULL id fails the insert.
     const rows = await prisma.$queryRaw<Array<{ inserted: boolean; old_priority: number | null }>>`
-      INSERT INTO "score_recompute_jobs" ("userId", "priority", "reason")
-      VALUES (${userId}::uuid, ${priority}::int, ${reason}::text)
+      INSERT INTO "score_recompute_jobs" ("id", "userId", "priority", "reason")
+      VALUES (gen_random_uuid(), ${userId}::uuid, ${priority}::int, ${reason}::text)
       ON CONFLICT ("userId") WHERE "status" = 'pending'
       DO UPDATE
         SET "priority" = GREATEST(EXCLUDED."priority", "score_recompute_jobs"."priority"),

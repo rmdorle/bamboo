@@ -6,13 +6,12 @@ const workspaceRoot = path.resolve(projectRoot, "../..");
 
 const config = getDefaultConfig(projectRoot);
 
-config.resolver.unstable_enableSymlinks = true;
-
 // Only watch the mobile app + the shared node_modules root.
 // Watching the full workspaceRoot pulls in apps/api, apps/web, etc.
 // and causes Metro to index thousands of irrelevant files on every cold start.
 config.watchFolders = [
   path.resolve(workspaceRoot, "node_modules"),
+  path.resolve(workspaceRoot, "packages/shared"),
 ];
 
 config.resolver.nodeModulesPaths = [

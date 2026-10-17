@@ -7,11 +7,12 @@ import {
 } from "react";
 import { api, setUnauthorizedHandler } from "../lib/api";
 import {
+  clearSession,
   getDeviceId,
+  getRefreshToken,
   getToken,
-  removeToken,
   setDeviceId,
-  setToken,
+  setSession,
 } from "../lib/storage";
 
 export interface AuthUser {
@@ -21,6 +22,9 @@ export interface AuthUser {
   role: string;
   kycStatus: string;
   circleScoreId: string | null;
+  mobileMoneyProvider: "orange" | "lonestar" | "both";
+  orangeMoneyNumber: string | null;
+  lonestarNumber: string | null;
   createdAt: string;
 }
 
@@ -37,10 +41,11 @@ export interface AppleCredentialPayload {
   fullName: { givenName: string | null; familyName: string | null } | null;
 }
 
-// Mirrors the shape returned by POST /auth/apple (same contract as /auth/verify-otp)
-interface AppleAuthResponse {
+// Shape returned by POST /auth/verify-otp (and expected from POST /auth/apple)
+interface SessionResponse {
   data: {
     accessToken: string;
+    refreshToken?: string;
     user: AuthUser;
   };
 }
@@ -55,6 +60,11 @@ interface AuthState {
   signInWithApple: (credential: AppleCredentialPayload) => Promise<void>;
   signOut: () => Promise<void>;
   refreshUser: () => Promise<void>;
+  linkMobileMoney: (data: {
+    provider: "orange" | "lonestar" | "both";
+    orangeMoneyNumber?: string | null;
+    lonestarNumber?: string | null;
+  }) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthState | undefined>(undefined);
@@ -69,12 +79,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const hydrateUser = async () => {
     try {
-      const token = await getToken();
-      if (!token) return;
+      // An expired access token is fine: the 401 triggers a refresh in api.ts.
+      if (!(await getToken()) && !(await getRefreshToken())) return;
       const res = await api.get<{ data: AuthUser }>("/auth/me");
       setUser(res.data.data);
-    } catch {
-      await removeToken();
+    } catch (e: unknown) {
+      // Only clear the session on an auth failure (401/403).
+      // Network errors (no response) leave it intact so the user
+      // is not signed out just because they're temporarily offline.
+      const status = (e as { response?: { status?: number } })?.response?.status;
+      if (status === 401 || status === 403) {
+        await clearSession();
+      }
     }
   };
 
@@ -98,10 +114,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       deviceId = generateDeviceId();
       await setDeviceId(deviceId);
     }
-    const res = await api.post<{
-      data: { accessToken: string; user: AuthUser };
-    }>("/auth/verify-otp", { phoneNumber: phone, code, deviceId });
-    await setToken(res.data.data.accessToken);
+    const res = await api.post<SessionResponse>("/auth/verify-otp", { phoneNumber: phone, code, deviceId });
+    await setSession(res.data.data.accessToken, res.data.data.refreshToken);
     setUser(res.data.data.user);
   };
 
@@ -115,19 +129,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   //   1. Verify identityToken with Apple's public keys (https://appleid.apple.com/auth/keys)
   //   2. Upsert the user by appleUserId — store email/fullName only on first sign-in
   //      (they are null on subsequent sign-ins and cannot be retrieved again)
-  //   3. Return { data: { accessToken: string, user: AuthUser } }
+  //   3. Return { data: { accessToken, refreshToken, user } }
   //      — same shape as /auth/verify-otp so the client can treat them identically
   //
   // Route to add in apps/api/src/routes/auth.ts:
   //   router.post("/apple", authRateLimiter, async (req, res, next) => { ... })
   const signInWithApple = async (credential: AppleCredentialPayload) => {
-    const res = await api.post<AppleAuthResponse>("/auth/apple", credential);
-    await setToken(res.data.data.accessToken);
+    const res = await api.post<SessionResponse>("/auth/apple", credential);
+    await setSession(res.data.data.accessToken, res.data.data.refreshToken);
     setUser(res.data.data.user);
   };
 
   const signOut = async () => {
-    await removeToken();
+    // Revoke the refresh token server-side so a copied token is useless.
+    // Best effort: signing out must work offline too.
+    const refreshToken = await getRefreshToken();
+    if (refreshToken) {
+      await api.post("/auth/logout", { refreshToken }, { timeout: 5_000 }).catch(() => {});
+    }
+    await clearSession();
     setUser(null);
   };
 
@@ -136,8 +156,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(res.data.data);
   };
 
+  const linkMobileMoney = async (data: {
+    provider: "orange" | "lonestar" | "both";
+    orangeMoneyNumber?: string | null;
+    lonestarNumber?: string | null;
+  }) => {
+    await api.patch("/account/profile", {
+      mobileMoneyProvider: data.provider,
+      orangeMoneyNumber: data.orangeMoneyNumber ?? null,
+      lonestarNumber: data.lonestarNumber ?? null,
+    });
+    await refreshUser();
+  };
+
   return (
-    <AuthContext.Provider value={{ user, loading, sendOTP, verifyOTP, signInWithApple, signOut, refreshUser }}>
+    <AuthContext.Provider value={{ user, loading, sendOTP, verifyOTP, signInWithApple, signOut, refreshUser, linkMobileMoney }}>
       {children}
     </AuthContext.Provider>
   );

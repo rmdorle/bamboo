@@ -6,13 +6,13 @@ import { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import {
   ActivityIndicator,
   RefreshControl,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from "react-native";
+import { Text } from "../../components/Text";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuth } from "../../context/AuthContext";
 import { useTheme } from "../../context/ThemeContext";
 import { api } from "../../lib/api";
@@ -207,7 +207,7 @@ export function DashboardScreen() {
         {/* ── 3. Quick Actions ── */}
         <View style={styles.actionsRow}>
           <QuickAction label="Pay now"    icon="transfer" onPress={() => navigation.navigate("Send")} />
-          <QuickAction label="Join circle" icon="groups"  onPress={() => navigation.navigate("Marketplace")} />
+          <QuickAction label="Join circle" icon="groups"  onPress={() => navigation.navigate("Marketplace", { screen: "MarketplaceList" })} />
           <QuickAction label="Create"     icon="plus"     onPress={() => navigation.navigate("CreateGroup")} />
           <QuickAction label="Invite"     icon="share"    onPress={() => {}} />
         </View>
@@ -216,7 +216,7 @@ export function DashboardScreen() {
         <SectionHeader
           title="My circles"
           linkLabel={activeGroups.length > 0 ? "View all" : undefined}
-          onPress={activeGroups.length > 0 ? () => (navigation.navigate as (s: string) => void)("Account") : undefined}
+          onPress={activeGroups.length > 0 ? () => navigation.navigate("Account", { screen: "AccountMain" }) : undefined}
         />
 
         {activeGroups.length > 0 ? (
@@ -234,7 +234,7 @@ export function DashboardScreen() {
             <View style={styles.emptyBtnRow}>
               <TouchableOpacity
                 style={{ flex: 1, backgroundColor: colors.green, paddingVertical: 12, borderRadius: 999, alignItems: "center" }}
-                onPress={() => navigation.navigate("Marketplace")}
+                onPress={() => navigation.navigate("Marketplace", { screen: "MarketplaceList" })}
                 activeOpacity={0.8}
               >
                 <Text style={{ color: "#000", fontSize: 13, fontFamily: FONT_SEMIBOLD }}>Browse marketplace</Text>

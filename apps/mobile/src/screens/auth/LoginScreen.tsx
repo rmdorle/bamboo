@@ -3,15 +3,14 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
-  SafeAreaView,
   StyleSheet,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
-import { Video, ResizeMode } from "expo-av";
+import { Text, TextInput } from "../../components/Text";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
+import { BackgroundVideo } from "../../components/BackgroundVideo";
 import * as AppleAuthentication from "expo-apple-authentication";
 import { useAuth } from "../../context/AuthContext";
 import type { AppleCredentialPayload } from "../../context/AuthContext";
@@ -24,6 +23,7 @@ export function LoginScreen() {
   const { colors, scheme } = useTheme();
   const text = getTextStyles(colors);
 
+  const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [phone, setPhone] = useState("");
   const [stage, setStage] = useState<"phone" | "otp">("phone");
   const [otp, setOtp] = useState<string[]>(["", "", "", "", "", ""]);
@@ -58,12 +58,13 @@ export function LoginScreen() {
     }
   };
 
-  const handleVerify = async () => {
-    if (!canSubmit) return;
+  const handleVerify = async (codeOverride?: string) => {
+    const code = codeOverride ?? otp.join("");
+    if (code.length < 6) return;
     setError(null);
     setLoading(true);
     try {
-      await verifyOTP(`+231${phone.replace(/\D/g, "")}`, otp.join(""));
+      await verifyOTP(`+231${phone.replace(/\D/g, "")}`, code);
     } catch (e: unknown) {
       const msg =
         (e as { response?: { data?: { message?: string } } })?.response?.data?.message ??
@@ -124,8 +125,8 @@ export function LoginScreen() {
     setOtp(next);
     if (digit && i < 5) otpRefs.current[i + 1]?.focus();
     if (digit && i === 5 && next.every((c) => c.length === 1)) {
-      setOtp(next);
-      setTimeout(handleVerify, 50);
+      // Pass the completed code directly — avoids reading stale `otp` state
+      handleVerify(next.join(""));
     }
   };
 
@@ -138,15 +139,7 @@ export function LoginScreen() {
   return (
     <View style={styles.root}>
       {/* ── Background video ── */}
-      <Video
-        source={require("../../../assets/videos/login-background.mp4")}
-        style={StyleSheet.absoluteFill}
-        resizeMode={ResizeMode.COVER}
-        shouldPlay
-        isLooping
-        isMuted
-        useNativeControls={false}
-      />
+      <BackgroundVideo />
 
       {/* ── Radial gradient film (vignette) ── */}
       {/* Vertical pass: heavy dark top + dark bottom, transparent center */}
@@ -195,6 +188,24 @@ export function LoginScreen() {
             </View>
 
             <View style={styles.formCard}>
+            {/* Sign In / Sign Up toggle — only shown on the phone entry stage */}
+            {stage === "phone" && (
+              <View style={styles.modeToggle}>
+                {(["signin", "signup"] as const).map((m) => (
+                  <TouchableOpacity
+                    key={m}
+                    style={[styles.modeTab, mode === m && styles.modeTabActive]}
+                    onPress={() => { setMode(m); setError(null); }}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.modeTabText, mode === m && styles.modeTabTextActive]}>
+                      {m === "signin" ? "Sign In" : "Sign Up"}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+
             {error && (
               <View style={[styles.errorBox, { borderColor: "rgba(226,75,74,0.6)", backgroundColor: "rgba(226,75,74,0.15)" }]}>
                 <Text style={{ color: "#FF6B6A", fontSize: 13 }}>{error}</Text>
@@ -204,7 +215,7 @@ export function LoginScreen() {
             {stage === "phone" ? (
               <View style={{ width: "100%" }}>
                 <Text style={[text.label, { marginBottom: spacing.sm, color: "rgba(255,255,255,0.5)" }]}>
-                  Phone number
+                  {mode === "signup" ? "Your phone number" : "Phone number"}
                 </Text>
                 <View style={[styles.phoneInput, styles.glassInput]}>
                   <Text style={{ color: "rgba(255,255,255,0.45)", fontSize: 16, marginRight: spacing.sm, fontFamily: FONT_MEDIUM }}>+231</Text>
@@ -220,6 +231,12 @@ export function LoginScreen() {
                     editable={!loading}
                   />
                 </View>
+                {mode === "signup" && (
+                  <Text style={{ fontSize: 12, color: "rgba(255,255,255,0.4)", marginTop: spacing.sm, lineHeight: 18 }}>
+                    We'll text you a code to verify your number. No password needed.
+                  </Text>
+                )}
+
                 <TouchableOpacity
                   activeOpacity={0.85}
                   disabled={!canSend || loading}
@@ -229,7 +246,9 @@ export function LoginScreen() {
                   {loading ? (
                     <ActivityIndicator color="#000" />
                   ) : (
-                    <Text style={styles.primaryBtnText}>Send code</Text>
+                    <Text style={styles.primaryBtnText}>
+                      {mode === "signup" ? "Create account" : "Send code"}
+                    </Text>
                   )}
                 </TouchableOpacity>
 
@@ -275,7 +294,7 @@ export function LoginScreen() {
                 <TouchableOpacity
                   activeOpacity={0.85}
                   disabled={!canSubmit || loading}
-                  onPress={handleVerify}
+                  onPress={() => handleVerify()}
                   style={[styles.primaryBtn, { backgroundColor: colors.green }, (!canSubmit || loading) && { opacity: 0.4 }]}
                 >
                   {loading ? (
@@ -370,4 +389,29 @@ const styles = StyleSheet.create({
   },
   dividerLine: { flex: 1, height: StyleSheet.hairlineWidth },
   appleBtn: { width: "100%", height: 52 },
+  modeToggle: {
+    flexDirection: "row",
+    backgroundColor: "rgba(255,255,255,0.08)",
+    borderRadius: radii.md,
+    padding: 3,
+    marginBottom: spacing.lg,
+  },
+  modeTab: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: radii.sm,
+    alignItems: "center",
+  },
+  modeTabActive: {
+    backgroundColor: "rgba(255,255,255,0.14)",
+  },
+  modeTabText: {
+    fontSize: 13,
+    fontFamily: FONT_MEDIUM,
+    color: "rgba(255,255,255,0.4)",
+  },
+  modeTabTextActive: {
+    color: "#fff",
+    fontFamily: FONT_BOLD,
+  },
 });

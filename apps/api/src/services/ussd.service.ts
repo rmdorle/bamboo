@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { paybillNumber } from "../lib/paymentConfig.js";
 import { prisma } from "../lib/prisma.js";
 import { sendSMS } from "./sms.service.js";
 import {
@@ -202,7 +203,7 @@ async function route(ctx: {
 
     // 2.x root: group overview + submenu
     if (path.length === subIndex) {
-      const dead = round ? shortDate(round.dueDate) : "n/a";
+      const dead = round?.dueDate ? shortDate(round.dueDate) : "n/a";
       return con(
         [
           `${truncName(group.name, 20)} - Round ${round?.roundNumber ?? "-"} of ${group.maxMembers}`,
@@ -239,9 +240,9 @@ async function route(ctx: {
     // 2.x.2 next payout recipient
     if (sub === "2") {
       if (!round) return end("No active round for this Circle.");
-      const name = round.recipient.displayName ?? round.recipient.phoneNumber;
+      const name = round.recipient?.displayName ?? round.recipient?.phoneNumber ?? 'Unknown';
       return end(
-        `Round ${round.roundNumber} payout goes to ${truncName(name, 30)} on ${shortDate(round.dueDate)}.`,
+        `Round ${round.roundNumber} payout goes to ${truncName(name, 30)} on ${round.dueDate ? shortDate(round.dueDate) : 'n/a'}.`,
       );
     }
 
@@ -294,16 +295,17 @@ async function route(ctx: {
     const subIndex = selected.subPathStart;
     const payDest =
       user.mobileMoneyProvider === "lonestar" ? "MTN Lonestar" : "Orange Money";
+    // Bamboo's paybill for that operator. This used to print the member's
+    // OWN wallet number, i.e. "send the money to yourself".
     const payNumber =
-      user.mobileMoneyProvider === "lonestar"
-        ? user.lonestarNumber ?? "MTN merchant line"
-        : user.orangeMoneyNumber ?? "Orange merchant line";
+      paybillNumber(user.mobileMoneyProvider === "lonestar" ? "mtn" : "orange") ??
+      "Bamboo merchant number (see app)";
 
     if (path.length === subIndex) {
       return con(
         [
           `Your Round ${round.roundNumber} contribution is ${fmtAmount(group.contributionAmount, group.currency)}`,
-          `Send to ${payDest}: ${payNumber}`,
+          `Pay ${payDest} merchant ${payNumber} from this phone`,
           "Then:",
           "1. I have sent my payment",
           "0. Cancel",

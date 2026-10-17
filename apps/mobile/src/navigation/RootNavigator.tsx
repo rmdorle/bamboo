@@ -3,6 +3,7 @@ import { ActivityIndicator, View } from "react-native";
 import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
 import { LoginScreen } from "../screens/auth/LoginScreen";
+import { LinkMobileMoneyScreen } from "../screens/auth/LinkMobileMoneyScreen";
 import { AppNavigator } from "./AppNavigator";
 import { RootStackParamList } from "./types";
 
@@ -20,12 +21,16 @@ export function RootNavigator() {
     );
   }
 
+  const hasMobileMoney = !!user?.orangeMoneyNumber || !!user?.lonestarNumber;
+
   return (
     <Stack.Navigator screenOptions={{ headerShown: false }}>
-      {user ? (
-        <Stack.Screen name="App" component={AppNavigator} />
-      ) : (
+      {!user ? (
         <Stack.Screen name="Login" component={LoginScreen} />
+      ) : !hasMobileMoney ? (
+        <Stack.Screen name="LinkMobileMoney" component={LinkMobileMoneyScreen} />
+      ) : (
+        <Stack.Screen name="App" component={AppNavigator} />
       )}
     </Stack.Navigator>
   );

@@ -100,7 +100,9 @@ export async function processWebhookPayment(input: WebhookInput): Promise<Webhoo
     const duplicate = await tx.contribution.findFirst({
       where: { transactionRef: input.transactionRef, paymentMethod },
     });
-    if (duplicate && duplicate.status === "confirmed") {
+    // Any settled status counts: once the round pays out the row is
+    // 'paid_out', and a provider retry must not be credited to the next round.
+    if (duplicate && ["confirmed", "cured", "paid_out"].includes(duplicate.status)) {
       await audit(
         tx,
         user.id,
@@ -145,22 +147,35 @@ export async function processWebhookPayment(input: WebhookInput): Promise<Webhoo
     );
 
     if (candidates.length === 0) {
-      // P2P transfer check — runs only when no group round matched
-      const pendingTransfer = await tx.directTransfer.findFirst({
-        where: {
-          sender: { phoneNumber: input.senderPhone },
-          amount: new Prisma.Decimal(input.amount),
-          currency: input.currency as Currency,
-          status: "pending",
-        },
-        orderBy: { createdAt: "asc" },
-      });
+      // P2P transfer check — runs only when no group round matched.
+      // Exact reference match first; phone + amount is the fallback for
+      // payments the sender started from the operator menu.
+      const pendingTransfer =
+        (await tx.directTransfer.findFirst({
+          where: { transactionRef: input.transactionRef, status: "pending" },
+        })) ??
+        (await tx.directTransfer.findFirst({
+          where: {
+            sender: { phoneNumber: input.senderPhone },
+            amount: new Prisma.Decimal(input.amount),
+            currency: input.currency as Currency,
+            status: "pending",
+          },
+          orderBy: { createdAt: "asc" },
+        }));
 
       if (pendingTransfer) {
-        await tx.directTransfer.update({
-          where: { id: pendingTransfer.id },
-          data: { status: "payment_received", transactionRef: input.transactionRef },
+        const claimed = await tx.directTransfer.updateMany({
+          where: { id: pendingTransfer.id, status: "pending" },
+          data: {
+            status: "payment_received",
+            transactionRef: input.transactionRef,
+            providerStatus: "SUCCESSFUL",
+          },
         });
+        if (claimed.count === 0) {
+          return { status: "already_confirmed", contributionId: pendingTransfer.id } as const;
+        }
         // Fire-and-forget after transaction commits, same pattern as runPayoutEngine
         setImmediate(() => {
           disburseTo(pendingTransfer.id).catch((err) =>
@@ -240,6 +255,7 @@ export async function processWebhookPayment(input: WebhookInput): Promise<Webhoo
     });
 
     // Compute Circle Score lateness fields for this payment.
+    if (!round.dueDate) throw new Error('Round is not yet open');
     const cadenceDays = frequencyToDays(group.frequency);
     const msLate = Math.max(0, input.receivedAt.getTime() - round.dueDate.getTime());
     const daysLate = msLate / (24 * 60 * 60 * 1000);
@@ -247,7 +263,7 @@ export async function processWebhookPayment(input: WebhookInput): Promise<Webhoo
 
     let contribution;
     if (existing) {
-      if (existing.status === "confirmed" || existing.status === "paid_out") {
+      if (existing.status === "confirmed" || existing.status === "cured" || existing.status === "paid_out") {
         await audit(tx, user.id, `${actorTag}.duplicate`, "Contribution", existing.id, {
           transactionRef: input.transactionRef,
         });
@@ -272,6 +288,9 @@ export async function processWebhookPayment(input: WebhookInput): Promise<Webhoo
           paidAt: input.receivedAt,
           latenessRatio,
           cureTimeHours,
+          // A signed provider webhook is provider verification.
+          providerStatus: "SUCCESSFUL",
+          providerVerifiedAt: new Date(),
         },
       });
     } else {
@@ -286,6 +305,8 @@ export async function processWebhookPayment(input: WebhookInput): Promise<Webhoo
           status: "confirmed",
           paidAt: input.receivedAt,
           latenessRatio,
+          providerStatus: "SUCCESSFUL",
+          providerVerifiedAt: new Date(),
         },
       });
     }

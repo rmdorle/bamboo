@@ -35,7 +35,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   };
 
   const scheme: ColorScheme =
-    preference === "system" ? (systemScheme ?? "dark") : preference;
+    preference === "system" ? (systemScheme === "light" ? "light" : "dark") : preference;
   const colors = scheme === "dark" ? darkColors : lightColors;
 
   return (

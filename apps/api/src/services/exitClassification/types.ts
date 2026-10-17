@@ -131,7 +131,7 @@ export interface ClassificationRound {
   roundNumber: number;
   recipientId: string;
   dueDate: Date;
-  status: 'pending' | 'active' | 'completed';
+  status: 'pending' | 'active' | 'completed' | 'forfeited';
 }
 
 /**

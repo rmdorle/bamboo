@@ -98,7 +98,7 @@ export interface RoundInput {
   recipientId: string;
   dueDate: Date;
   completedAt: Date | null;
-  status: 'pending' | 'active' | 'completed';
+  status: 'pending' | 'active' | 'completed' | 'forfeited';
   roundNumber: number;
   /** SusuGroup.maxMembers at the time this round ran. */
   totalGroupSize: number;

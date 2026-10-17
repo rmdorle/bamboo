@@ -1,9 +1,9 @@
-// SMS service — Phase 2 stub.
-// Phase 3 will swap sendSMS for a real provider (Twilio or Africa's Talking).
+import { sendSms } from "./mtn.service.js";
+
 // Message templates use warm, direct Liberian English phrasing — no jargon.
 
 export async function sendSMS(phoneNumber: string, message: string): Promise<void> {
-  console.log(`[SMS] ${phoneNumber} :: ${message}`);
+  await sendSms({ to: phoneNumber, message });
 }
 
 function fmtAmount(amount: string | number, currency: "USD" | "LRD"): string {

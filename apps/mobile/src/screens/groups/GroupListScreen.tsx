@@ -5,12 +5,12 @@ import { BottomTabNavigationProp } from "@react-navigation/bottom-tabs";
 import {
   ActivityIndicator,
   FlatList,
-  SafeAreaView,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from "react-native";
+import { Text } from "../../components/Text";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { api } from "../../lib/api";
 import { useTheme } from "../../context/ThemeContext";
 import { type ColorPalette, radii, spacing } from "../../theme/tokens";

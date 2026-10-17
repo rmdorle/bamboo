@@ -4,16 +4,14 @@ import { RouteProp, useNavigation, useRoute } from "@react-navigation/native";
 import {
   ActivityIndicator,
   Alert,
-  FlatList,
   Modal,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
+import { Text, TextInput } from "../../components/Text";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useState } from "react";
 import { useAuth } from "../../context/AuthContext";
@@ -51,14 +49,15 @@ interface GroupDetail {
   maxMembers: number;
   status: string;
   description: string | null;
+  slotsPerMember?: number;
   members: Member[];
   currentRound: {
     id: string;
     roundNumber: number;
-    dueDate: string;
+    dueDate: string | null;
     totalExpected: string;
     totalCollected: string;
-    status: string;
+    status: "pending" | "active" | "completed" | "forfeited";
     recipient: { id: string; displayName: string | null } | null;
   } | null;
 }
@@ -148,8 +147,8 @@ export function GroupDetailScreen() {
   const activeMembers = data ? data.members.filter((m) => m.status === "active") : [];
 
   const randomizeMutation = useMutation({
-    mutationFn: async () => {
-      await api.put(`/groups/${groupId}/positions`, { orderedUserIds: activeMembers.map(m => m.userId), randomize: true });
+    mutationFn: async (members: Member[]) => {
+      await api.put(`/groups/${groupId}/positions`, { orderedUserIds: members.map((m) => m.userId), randomize: true });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["group", groupId] });
@@ -165,7 +164,7 @@ export function GroupDetailScreen() {
   const isAdmin = data?.adminId === user?.id;
 
   const statusColor = (s: string) =>
-    s === "active" ? colors.green : s === "forming" ? colors.amber : colors.textMuted;
+    s === "active" ? colors.green : s === "forming" ? colors.amber : s === "forfeited" ? colors.red : colors.textMuted;
   const memberStatusColor = (s: string) =>
     s === "active" ? colors.green : s === "invited" ? colors.amber : colors.textMuted;
 
@@ -226,6 +225,7 @@ export function GroupDetailScreen() {
             { label: "Amount", value: formatDual(data.contributionAmount, data.currency, rate) },
             { label: "Frequency", value: data.frequency.charAt(0).toUpperCase() + data.frequency.slice(1) },
             { label: "Members", value: `${activeMembers.length} / ${data.maxMembers}` },
+            ...(data.slotsPerMember && data.slotsPerMember > 1 ? [{ label: "Slots", value: `${data.slotsPerMember}x` }] : []),
           ].map(({ label, value }) => (
             <View
               key={label}
@@ -243,6 +243,11 @@ export function GroupDetailScreen() {
             <Text style={[text.label, { marginBottom: spacing.sm }]}>
               Round {round.roundNumber}
             </Text>
+            {round.status === "forfeited" && (
+              <View style={{ paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, backgroundColor: colors.red + "22", alignSelf: "flex-start", marginBottom: spacing.xs }}>
+                <Text style={{ color: colors.red, fontSize: 10, fontFamily: FONT_BOLD }}>SLOT FORFEITED</Text>
+              </View>
+            )}
             {round.recipient && (
               <Text style={[text.subheading, { marginBottom: spacing.xs }]}>
                 Payout to {round.recipient.displayName ?? round.recipient.id.slice(0, 8)}
@@ -257,11 +262,7 @@ export function GroupDetailScreen() {
                 {Number(expected).toLocaleString()} collected
               </Text>
               <Text style={text.caption}>
-                Due{" "}
-                {new Date(round.dueDate).toLocaleDateString("en-US", {
-                  month: "short",
-                  day: "numeric",
-                })}
+                {round.dueDate ? `Due ${new Date(round.dueDate).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` : "Opening soon"}
               </Text>
             </View>
           </View>
@@ -290,7 +291,7 @@ export function GroupDetailScreen() {
             {activeMembers.length >= 2 && (
               <TouchableOpacity
                 style={[{ flex: 1, minWidth: "45%", backgroundColor: colors.bgSurface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, height: 48, borderRadius: radii.md, alignItems: "center", justifyContent: "center" }, randomizeMutation.isPending && { opacity: 0.5 }]}
-                onPress={() => randomizeMutation.mutate()}
+                onPress={() => randomizeMutation.mutate(activeMembers)}
                 disabled={randomizeMutation.isPending || activeMembers.length < 2}
               >
                 {randomizeMutation.isPending ? (
@@ -319,37 +320,33 @@ export function GroupDetailScreen() {
           Members
         </Text>
         <View style={{ backgroundColor: colors.bgSurface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: radii.md, overflow: "hidden" }}>
-          <FlatList
-            data={activeMembers}
-            scrollEnabled={false}
-            keyExtractor={(m) => m.userId}
-            renderItem={({ item, index }) => (
-              <View
-                style={[
-                  styles.memberRow,
-                  { borderBottomWidth: index === activeMembers.length - 1 ? 0 : StyleSheet.hairlineWidth, borderBottomColor: colors.borderSubtle },
-                ]}
-              >
-                <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: colors.bgAccentMuted, alignItems: "center", justifyContent: "center" }}>
-                  <Text style={{ color: colors.green, fontSize: 12, fontFamily: FONT_BOLD }}>
-                    {(item.user.displayName ?? item.user.phoneNumber).slice(0, 2).toUpperCase()}
-                  </Text>
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 14, fontFamily: FONT_MEDIUM, color: colors.textPrimary }}>
-                    {item.user.displayName ?? item.user.phoneNumber}
-                    {data.adminId === item.userId ? "  (Admin)" : ""}
-                  </Text>
-                  <Text style={text.caption}>Position {item.payoutPosition}</Text>
-                </View>
-                <View style={{ paddingHorizontal: spacing.sm, paddingVertical: 3, borderRadius: radii.sm, backgroundColor: memberStatusColor(item.status) + "22" }}>
-                  <Text style={{ color: memberStatusColor(item.status), fontSize: 10, fontFamily: FONT_BOLD }}>
-                    {item.status.toUpperCase()}
-                  </Text>
-                </View>
+          {activeMembers.map((item, index) => (
+            <View
+              key={item.userId}
+              style={[
+                styles.memberRow,
+                { borderBottomWidth: index === activeMembers.length - 1 ? 0 : StyleSheet.hairlineWidth, borderBottomColor: colors.borderSubtle },
+              ]}
+            >
+              <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: colors.bgAccentMuted, alignItems: "center", justifyContent: "center" }}>
+                <Text style={{ color: colors.green, fontSize: 12, fontFamily: FONT_BOLD }}>
+                  {(item.user.displayName ?? item.user.phoneNumber).slice(0, 2).toUpperCase()}
+                </Text>
               </View>
-            )}
-          />
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 14, fontFamily: FONT_MEDIUM, color: colors.textPrimary }}>
+                  {item.user.displayName ?? item.user.phoneNumber}
+                  {data.adminId === item.userId ? "  (Admin)" : ""}
+                </Text>
+                <Text style={text.caption}>Position {item.payoutPosition}</Text>
+              </View>
+              <View style={{ paddingHorizontal: spacing.sm, paddingVertical: 3, borderRadius: radii.sm, backgroundColor: memberStatusColor(item.status) + "22" }}>
+                <Text style={{ color: memberStatusColor(item.status), fontSize: 10, fontFamily: FONT_BOLD }}>
+                  {item.status.toUpperCase()}
+                </Text>
+              </View>
+            </View>
+          ))}
         </View>
       </ScrollView>
 

@@ -43,6 +43,10 @@ export default [
       "@typescript-eslint": tsPlugin,
     },
     rules: {
+      // Turns off core rules that TypeScript already checks and that misfire on
+      // TS code (no-undef can't see DOM/Node globals like fetch; no-redeclare
+      // flags a type and value sharing a name).
+      ...tsPlugin.configs["eslint-recommended"].overrides[0].rules,
       ...tsPlugin.configs.recommended.rules,
       "@typescript-eslint/no-unused-vars": [
         "warn",
@@ -51,8 +55,23 @@ export default [
       "@typescript-eslint/no-explicit-any": "warn",
     },
   },
+  {
+    // React Native bundles static assets with require().
+    files: ["apps/mobile/**/*.{ts,tsx}"],
+    rules: {
+      "@typescript-eslint/no-require-imports": ["error", { allow: ["\\.(png|jpe?g|gif|mp4|ttf|otf)$"] }],
+    },
+  },
+  {
+    // CommonJS config files run by Node.
+    files: ["apps/mobile/metro.config.js"],
+    languageOptions: {
+      sourceType: "commonjs",
+      globals: { require: "readonly", module: "writable", __dirname: "readonly", process: "readonly" },
+    },
+  },
   prettier,
   {
-    ignores: ["node_modules/", "dist/", ".expo/"],
+    ignores: ["**/node_modules/", "**/dist/", "**/coverage/", "**/.expo/"],
   },
 ];

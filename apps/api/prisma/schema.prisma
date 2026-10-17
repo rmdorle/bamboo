@@ -109,6 +109,7 @@ enum RoundStatus {
   pending
   active
   completed
+  forfeited
 }
 
 enum PaymentMethod {
@@ -450,6 +451,8 @@ model User {
   recordedCommunications     CommunicationEvent[] @relation("RecordedByUser")
   sentTransfers              DirectTransfer[]     @relation("SentTransfers")
   receivedTransfers          DirectTransfer[]     @relation("ReceivedTransfers")
+  payoutSchedules            PayoutSchedule[]
+  payouts                    Payout[]
 
   @@map("users")
 }
@@ -516,6 +519,7 @@ model SusuGroup {
   visibility         GroupVisibility  @default(private)
   joinDeadline       DateTime?
   recurring          Boolean          @default(false)
+  slotsPerMember     Int              @default(1)
   durationMonths     Int?
   pausedAt           DateTime?
   pauseReason        String?
@@ -531,6 +535,7 @@ model SusuGroup {
   ledgerEntries        LedgerEntry[]
   memberAgreements     MemberAgreement[]
   communicationEvents  CommunicationEvent[]
+  payoutSchedules      PayoutSchedule[]
 
   @@map("susu_groups")
 }
@@ -617,8 +622,8 @@ model SusuRound {
   id             String      @id @default(uuid()) @db.Uuid
   groupId        String      @db.Uuid
   roundNumber    Int
-  recipientId    String      @db.Uuid
-  dueDate        DateTime
+  recipientId    String?     @db.Uuid
+  dueDate        DateTime?
   /// Set in the same transaction that flips status → completed. Backfilled
   /// from dueDate for historical rows (see migration 20260416190000).
   completedAt    DateTime?
@@ -627,9 +632,10 @@ model SusuRound {
   status         RoundStatus @default(pending)
 
   group         SusuGroup      @relation(fields: [groupId], references: [id])
-  recipient     User           @relation("RoundRecipient", fields: [recipientId], references: [id])
+  recipient     User?          @relation("RoundRecipient", fields: [recipientId], references: [id])
   contributions Contribution[]
   notifications Notification[]
+  payout        Payout?
 
   @@unique([groupId, roundNumber])
   @@map("susu_rounds")
@@ -656,12 +662,29 @@ model Contribution {
   // Hours from dueDate to cured paidAt. Populated only for status=cured
   // (a payment that was missed and later caught up).
   cureTimeHours  Int?
+  // --- Provider reconciliation ---
+  // transactionRef holds the reference we gave the provider (MTN X-Reference-Id).
+  // providerStatus is the last status the provider reported (PENDING,
+  // SUCCESSFUL, FAILED, EXPIRED); providerVerifiedAt is set only when the
+  // provider itself confirmed the money arrived. Payouts are funded only by
+  // provider-verified contributions.
+  providerStatus     String?
+  /// Which rail carried the request: "mtn" (MTN MoMo direct), "tola", "mock".
+  providerRail       String?
+  /// When the current transactionRef was sent. Rows are reused across
+  /// attempts, so createdAt can't time a reference.
+  providerRequestedAt DateTime?
+  providerTxnId      String?
+  providerVerifiedAt DateTime?
+  providerCheckedAt  DateTime?
+  createdAt          DateTime  @default(now())
 
   round       SusuRound @relation(fields: [roundId], references: [id])
   contributor User      @relation(fields: [contributorId], references: [id])
 
   @@index([status])
   @@index([contributorId, paidAt])
+  @@index([transactionRef])
   @@map("contributions")
 }
 
@@ -677,10 +700,22 @@ model DirectTransfer {
   status         DirectTransferStatus @default(pending)
   paymentMethod  MobileMoneyProvider?
   transactionRef String?
+  /// Last collection status reported by the provider for transactionRef.
+  providerStatus String?
+  /// Rail for each leg: "mtn" (MTN MoMo direct), "tola", "mock".
+  collectionRail   String?
+  disbursementRail String?
+  /// Reference given to the provider for the payout leg (MTN X-Reference-Id).
+  disbursementRef      String?  @unique
+  disbursementAttempts Int      @default(0)
+  /// When the current disbursementRef was first sent.
+  disbursementRequestedAt DateTime?
+  failureReason        String?
   disbursedAt    DateTime?
   createdAt      DateTime             @default(now())
   updatedAt      DateTime             @updatedAt
 
+  @@index([transactionRef])
   @@index([senderId])
   @@index([recipientId])
   @@index([status])
@@ -918,4 +953,125 @@ model ScoreRecomputeJob {
   @@index([status, priority, enqueuedAt])
   @@index([userId])
   @@map("score_recompute_jobs")
+}
+
+// ============================================================================
+// Payout Schedule & Payout
+// ============================================================================
+
+model PayoutSchedule {
+  id          String               @id @default(uuid()) @db.Uuid
+  groupId     String               @db.Uuid
+  userId      String               @db.Uuid
+  slotNumber  Int
+  roundNumber Int
+  status      PayoutScheduleStatus @default(scheduled)
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  group SusuGroup @relation(fields: [groupId], references: [id])
+  user  User      @relation(fields: [userId], references: [id])
+
+  @@unique([groupId, roundNumber])
+  @@unique([groupId, userId, slotNumber])
+  @@index([groupId])
+  @@index([userId])
+  @@map("payout_schedules")
+}
+
+enum PayoutScheduleStatus {
+  scheduled
+  completed
+  forfeited
+}
+
+model Payout {
+  id                  String       @id @default(uuid()) @db.Uuid
+  roundId             String       @unique @db.Uuid
+  recipientId         String       @db.Uuid
+  grossAmount         Decimal      @db.Decimal(12, 2)
+  bambooWithdrawalFee Decimal      @db.Decimal(12, 2)
+  netAmount           Decimal      @db.Decimal(12, 2)
+  status              PayoutStatus @default(pending)
+  currency            Currency?
+  /// Operator: "mtn" | "orange"
+  provider            String?
+  /// Rail that carries the transfer: "mtn" (MTN MoMo direct), "tola", "mock".
+  rail                String?
+  recipientMsisdn     String?
+  /// Reference given to the provider (MTN X-Reference-Id). Written before
+  /// dispatch so a crash mid-call can be resolved by a status lookup.
+  providerRef         String?      @unique
+  providerTxnId       String?
+  failureReason       String?
+  attempts            Int          @default(0)
+  dispatchedAt        DateTime?
+  lastCheckedAt       DateTime?
+  releasedAt          DateTime?
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @default(now()) @updatedAt
+
+  round     SusuRound @relation(fields: [roundId], references: [id])
+  recipient User      @relation(fields: [recipientId], references: [id])
+
+  @@index([recipientId])
+  @@index([status])
+  @@map("payouts")
+}
+
+enum PayoutStatus {
+  /// Created; provider has not acknowledged the transfer yet.
+  pending
+  /// Provider accepted the transfer; final outcome not yet known.
+  processing
+  released
+  failed
+}
+
+/// Every event received from an aggregator (Tola Events API), stored before
+/// it is applied. The unique (provider, reference) makes replays harmless;
+/// processedAt null = received but not yet applied.
+model ProviderEvent {
+  id                String    @id @default(uuid()) @db.Uuid
+  provider          String
+  /// The aggregator's unique reference for this event (Tola "reference").
+  reference         String
+  eventId           String?
+  /// "notification" (outcome of our request) | "lodgement" (member-initiated) | "checkout"
+  type              String
+  /// Our reference, echoed back (Tola "customerreference"). For lodgements,
+  /// free text the payer typed.
+  customerReference String?
+  sourceReference   String?
+  operatorReference String?
+  channel           String?
+  msisdn            String?
+  success           Boolean
+  amountMinor       Int?
+  currency          String?
+  errorCode         Int?
+  errorMessage      String?
+  occurredAt        DateTime?
+  payload           Json
+  receivedAt        DateTime  @default(now())
+  processedAt       DateTime?
+  /// What applying the event did, e.g. "contribution", "payout", "lodgement:user_not_found".
+  outcome           String?
+
+  @@unique([provider, reference])
+  @@index([provider, customerReference])
+  @@index([processedAt])
+  @@map("provider_events")
+}
+
+/// Durable stream cursors with a lease, so exactly one API instance reads a
+/// provider's event stream (Tola rejects concurrent long polls).
+model ProviderCursor {
+  key            String    @id
+  value          String    @default("")
+  leaseOwner     String?
+  leaseExpiresAt DateTime?
+  updatedAt      DateTime  @default(now()) @updatedAt
+
+  @@map("provider_cursors")
 }

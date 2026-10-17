@@ -34,6 +34,7 @@ export class AuthError extends Error {
       | "refresh_invalid"
       | "refresh_revoked"
       | "refresh_expired"
+      | "suspended"
       | "jwt_not_configured",
     public retryAfterSeconds?: number,
   ) {
@@ -276,6 +277,10 @@ export async function rotateRefreshToken(presented: string) {
 
   const user = await prisma.user.findUnique({ where: { id: row.userId } });
   if (!user) throw new AuthError("User not found", "refresh_invalid");
+  if (user.suspendedAt) {
+    await auditAuth("auth.refresh_blocked_suspended", user.phoneNumber, user.id, { deviceId: row.deviceId });
+    throw new AuthError("This account is suspended", "suspended");
+  }
 
   const accessToken = createAccessToken(user.id, user.phoneNumber);
   const refresh = await createRefreshToken({ userId: user.id, deviceId: row.deviceId });
@@ -343,6 +348,12 @@ export async function loginAfterOtp(params: {
   refreshExpiresAt: Date;
 }> {
   const { user, isNew } = await findOrCreateUser(params.phoneNumber);
+  // Suspension revokes refresh tokens; without this check a fresh OTP would
+  // simply log the suspended user back in.
+  if (user.suspendedAt) {
+    await auditAuth("auth.login_blocked_suspended", user.phoneNumber, user.id, { deviceId: params.deviceId });
+    throw new AuthError("This account is suspended", "suspended");
+  }
   const accessToken = createAccessToken(user.id, user.phoneNumber);
   const refresh = await createRefreshToken({
     userId: user.id,

@@ -80,7 +80,7 @@ export async function fetchScoringInputs(userId: string, now: Date): Promise<Sco
 
   const payments: PaymentInput[] = contributions.map((c) => ({
     id: c.id,
-    dueDate: c.round.dueDate,
+    dueDate: c.round.dueDate!,
     paidAt: c.paidAt,
     status: c.status as ContributionStatus,
     latenessRatio: c.latenessRatio,
@@ -161,13 +161,15 @@ export async function fetchScoringInputs(userId: string, now: Date): Promise<Sco
       })
     : [];
 
-  const rounds: RoundInput[] = roundRows.map((r) => ({
+  const rounds: RoundInput[] = roundRows
+    .filter((r) => r.dueDate !== null && r.recipientId !== null)
+    .map((r) => ({
     id: r.id,
     groupId: r.groupId,
-    recipientId: r.recipientId,
-    dueDate: r.dueDate,
+    recipientId: r.recipientId!,
+    dueDate: r.dueDate!,
     completedAt: r.completedAt,
-    status: r.status as 'pending' | 'active' | 'completed',
+    status: r.status as 'pending' | 'active' | 'completed' | 'forfeited',
     roundNumber: r.roundNumber,
     totalGroupSize: r.group.maxMembers,
   }));

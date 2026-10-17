@@ -1,0 +1,41 @@
+# Bamboo — Caddy reverse proxy configuration
+#
+# Caddy obtains and auto-renews TLS certificates from Let's Encrypt.
+# Your domain must point at this server's IP before first start.
+#
+# Reload config without restarting:
+#   docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
+
+# Redirect bare apex to www (canonical)
+bamboo-tech.net {
+    redir https://www.bamboo-tech.net{uri} permanent
+}
+
+www.bamboo-tech.net {
+
+    reverse_proxy api:3001
+
+    # Security headers
+    header {
+        # Force HTTPS for 1 year, include subdomains
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        # Prevent MIME-type sniffing
+        X-Content-Type-Options "nosniff"
+        # Deny framing (clickjacking protection)
+        X-Frame-Options "DENY"
+        # Restrict referrer information
+        Referrer-Policy "strict-origin-when-cross-origin"
+        # Remove server fingerprint
+        -Server
+        # Permissions policy (disable sensitive browser features)
+        Permissions-Policy "geolocation=(), microphone=(), camera=()"
+    }
+
+    log {
+        output stdout
+        format json
+        level INFO
+    }
+
+    encode gzip
+}

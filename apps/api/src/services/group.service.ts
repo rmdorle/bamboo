@@ -2,6 +2,7 @@ import { prisma } from "../lib/prisma.js";
 import { recordLedgerEntry } from "./ledger.service.js";
 import type { Currency, GroupFrequency, Prisma } from "@prisma/client";
 import { enqueueScoreRecompute } from "../jobs/scoreRecompute.enqueue.js";
+import { generatePayoutSchedule } from "./schedule.service.js";
 
 interface CreateGroupInput {
   name: string;
@@ -10,6 +11,7 @@ interface CreateGroupInput {
   currency: Currency;
   frequency: GroupFrequency;
   maxMembers: number;
+  slotsPerMember?: number;
   visibility?: "private" | "public";
   joinDeadline?: string;
   recurring?: boolean;
@@ -55,6 +57,7 @@ export async function createGroup(adminId: string, data: CreateGroupInput) {
         visibility: data.visibility ?? "private",
         joinDeadline: data.joinDeadline ? new Date(data.joinDeadline) : null,
         recurring: data.recurring ?? false,
+        slotsPerMember: data.slotsPerMember ?? 1,
         durationMonths: data.recurring ? data.durationMonths ?? null : null,
       },
     });
@@ -163,6 +166,12 @@ export async function removeMember(
     if (group.visibility === "public") {
       throw new Error("Public circles cannot drop members — use replace instead");
     }
+    // Once the circle is running, the pot and the payout schedule assume every
+    // seat is filled: dropping a member would make each payout larger than
+    // what was collected, and that member's payout round could never run.
+    if (group.status !== "forming") {
+      throw new Error("Members can only be removed while the circle is forming — use replace instead");
+    }
     if (memberUserId === adminId) {
       throw new Error("The admin cannot remove themselves");
     }
@@ -192,9 +201,8 @@ export async function removeMember(
       },
     });
 
-    // In forming state we compact remaining active members so 1..N stays
-    // contiguous (required by activateGroup). Active groups keep the gap.
-    if (group.status === "forming" && removedPosition !== null) {
+    // Compact remaining active members so 1..N stays contiguous (required by activateGroup).
+    if (removedPosition !== null) {
       const above = await tx.groupMember.findMany({
         where: {
           groupId,
@@ -290,6 +298,21 @@ export async function replaceMember(
         status: "active",
       },
     });
+
+    // Rounds and the schedule are written at activation with the recipient's
+    // user id. Hand the departing member's future payouts to the replacement,
+    // or those rounds would name someone who is no longer a member and never
+    // pay out. assertMemberModifiable already ruled out completed/active rounds.
+    if (group.status !== "forming") {
+      await tx.susuRound.updateMany({
+        where: { groupId, recipientId: memberUserId, status: "pending" },
+        data: { recipientId: newUser.id },
+      });
+      await tx.payoutSchedule.updateMany({
+        where: { groupId, userId: memberUserId },
+        data: { userId: newUser.id },
+      });
+    }
 
     await writeAudit(tx, adminId, "group.replace_member", "GroupMember", created.id, {
       groupId,
@@ -428,6 +451,10 @@ export async function activateGroup(groupId: string, adminId: string) {
       },
     });
 
+    // Always generate the full schedule + every round up front; otherwise a
+    // single-slot circle has no round 2 and the group completes after round 1.
+    const scheduleResult = await generatePayoutSchedule(groupId, tx);
+
     const updated = await tx.susuGroup.update({
       where: { id: groupId },
       data: { status: "active" },
@@ -436,6 +463,8 @@ export async function activateGroup(groupId: string, adminId: string) {
     await writeAudit(tx, adminId, "group.activate", "SusuGroup", groupId, {
       firstRoundId: round.id,
       memberCount: members.length,
+      slotsPerMember: group.slotsPerMember,
+      totalRounds: scheduleResult.totalRounds,
     });
 
     return { group: updated, firstRound: round };

@@ -479,6 +479,7 @@ router.get(
         hoursLate: number;
       }> = [];
       for (const r of rounds) {
+        if (!r.dueDate) continue;
         const paid = new Set(
           r.contributions
             .filter((c) => c.status === "confirmed" || c.status === "paid_out")
