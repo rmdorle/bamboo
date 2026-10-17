@@ -1,6 +1,7 @@
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
-import { StyleSheet, Text } from "react-native";
+import { StyleSheet } from "react-native";
+import { Text } from "../components/Text";
 import { FONT_SEMIBOLD } from "../theme/typography";
 import { Icon } from "../components/Icon";
 import { AccountScreen } from "../screens/account/AccountScreen";
@@ -34,7 +35,7 @@ function useStackOptions() {
     headerStyle: { backgroundColor: colors.bgBase },
     headerTintColor: colors.textPrimary,
     headerTitleStyle: { fontFamily: FONT_SEMIBOLD, fontSize: 16 },
-    headerBackTitleVisible: false,
+    headerBackButtonDisplayMode: "minimal",
     contentStyle: { backgroundColor: colors.bgBase },
   } as const;
 }

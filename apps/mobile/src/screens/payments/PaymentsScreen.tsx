@@ -5,12 +5,12 @@ import {
   Alert,
   FlatList,
   RefreshControl,
-  SafeAreaView,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from "react-native";
+import { Text } from "../../components/Text";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { Icon } from "../../components/Icon";
 import { api } from "../../lib/api";
 import { useTheme } from "../../context/ThemeContext";

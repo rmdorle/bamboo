@@ -1,19 +1,17 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import {
-  Animated,
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
-import { Video, ResizeMode } from "expo-av";
+import { Text, TextInput } from "../../components/Text";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
+import { BackgroundVideo } from "../../components/BackgroundVideo";
 import { useAuth } from "../../context/AuthContext";
 import { radii, spacing } from "../../theme/tokens";
 import { FONT_MEDIUM, FONT_SEMIBOLD, FONT_BOLD } from "../../theme/typography";
@@ -54,7 +52,6 @@ const PROVIDERS: ProviderOption[] = [
 
 export function LinkMobileMoneyScreen() {
   const { linkMobileMoney } = useAuth();
-  const videoOpacity = useRef(new Animated.Value(0)).current;
 
   const [provider, setProvider] = useState<Provider>("orange");
   const [orangeNumber, setOrangeNumber] = useState("");
@@ -93,24 +90,7 @@ export function LinkMobileMoneyScreen() {
   return (
     <View style={styles.root}>
       {/* Background video — fades in once ready to avoid the black-frame flash */}
-      <Animated.View style={[StyleSheet.absoluteFill, { opacity: videoOpacity }]}>
-        <Video
-          source={require("../../../assets/videos/login-background.mp4")}
-          style={StyleSheet.absoluteFill}
-          resizeMode={ResizeMode.COVER}
-          shouldPlay
-          isLooping
-          isMuted
-          useNativeControls={false}
-          onReadyForDisplay={() => {
-            Animated.timing(videoOpacity, {
-              toValue: 1,
-              duration: 600,
-              useNativeDriver: true,
-            }).start();
-          }}
-        />
-      </Animated.View>
+      <BackgroundVideo />
       <LinearGradient
         colors={["rgba(0,0,0,0.72)", "transparent", "transparent", "rgba(0,0,0,0.92)"]}
         locations={[0, 0.35, 0.65, 1]}

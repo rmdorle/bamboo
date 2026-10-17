@@ -5,14 +5,13 @@ import {
   ActivityIndicator,
   Alert,
   Modal,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
+import { Text, TextInput } from "../../components/Text";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useState } from "react";
 import { useAuth } from "../../context/AuthContext";

@@ -6,15 +6,14 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Switch,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
+import { Text, TextInput } from "../../components/Text";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { api } from "../../lib/api";
 import { useTheme } from "../../context/ThemeContext";
 import { radii, spacing } from "../../theme/tokens";

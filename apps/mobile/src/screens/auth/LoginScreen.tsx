@@ -1,18 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Animated,
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
-  SafeAreaView,
   StyleSheet,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
-import { Video, ResizeMode } from "expo-av";
+import { Text, TextInput } from "../../components/Text";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
+import { BackgroundVideo } from "../../components/BackgroundVideo";
 import * as AppleAuthentication from "expo-apple-authentication";
 import { useAuth } from "../../context/AuthContext";
 import type { AppleCredentialPayload } from "../../context/AuthContext";
@@ -33,7 +31,6 @@ export function LoginScreen() {
   const [error, setError] = useState<string | null>(null);
   const [isAppleAvailable, setIsAppleAvailable] = useState(false);
   const otpRefs = useRef<Array<TextInput | null>>([]);
-  const videoOpacity = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     if (Platform.OS !== "ios") return;
@@ -142,26 +139,7 @@ export function LoginScreen() {
   return (
     <View style={styles.root}>
       {/* ── Background video ── */}
-      {/* Starts invisible; fades in once the native decoder signals it is ready.
-          Prevents the black-frame flash that occurs while expo-av initialises. */}
-      <Animated.View style={[StyleSheet.absoluteFill, { opacity: videoOpacity }]}>
-        <Video
-          source={require("../../../assets/videos/login-background.mp4")}
-          style={StyleSheet.absoluteFill}
-          resizeMode={ResizeMode.COVER}
-          shouldPlay
-          isLooping
-          isMuted
-          useNativeControls={false}
-          onReadyForDisplay={() => {
-            Animated.timing(videoOpacity, {
-              toValue: 1,
-              duration: 600,
-              useNativeDriver: true,
-            }).start();
-          }}
-        />
-      </Animated.View>
+      <BackgroundVideo />
 
       {/* ── Radial gradient film (vignette) ── */}
       {/* Vertical pass: heavy dark top + dark bottom, transparent center */}
