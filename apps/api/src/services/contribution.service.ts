@@ -1,12 +1,18 @@
 import { prisma } from "../lib/prisma.js";
 import type { Currency, PaymentMethod, Prisma } from "@prisma/client";
 import { sendSMS, templates } from "./sms.service.js";
+import { maybeTriggerPayout } from "./payout.service.js";
 
 /**
- * Fire SMS side-effects after a contribution becomes confirmed. Runs outside
+ * Side effects after a contribution becomes confirmed (or cured). Runs outside
  * the write transaction so a notification failure never rolls back the ledger.
  * - Always: notify the contributor their payment was confirmed.
- * - When round is fully collected: notify the recipient of the payout.
+ * - Then: hand the round to the payout engine, which pays out only if every
+ *   active member has paid. The recipient is told when the money lands
+ *   (payout.service finalizePayout), not here.
+ *
+ * This used to mark the round completed itself, which made disburse_payout
+ * refuse the round as "already completed": the recipient was never paid.
  */
 export async function fireConfirmedSideEffects(contributionId: string): Promise<void> {
   try {
@@ -17,12 +23,11 @@ export async function fireConfirmedSideEffects(contributionId: string): Promise<
         round: {
           include: {
             group: { select: { name: true, currency: true } },
-            recipient: { select: { phoneNumber: true, displayName: true } },
           },
         },
       },
     });
-    if (!c || c.status !== "confirmed") return;
+    if (!c || (c.status !== "confirmed" && c.status !== "cured")) return;
 
     await sendSMS(
       c.contributor.phoneNumber,
@@ -35,28 +40,7 @@ export async function fireConfirmedSideEffects(contributionId: string): Promise<
       ),
     );
 
-    const totalCollected = Number(c.round.totalCollected);
-    const totalExpected = Number(c.round.totalExpected);
-    const justCompleted = totalCollected >= totalExpected && totalExpected > 0;
-
-    if (justCompleted && c.round.status !== "completed") {
-      // Mark the round completed so we only fire the payout SMS once.
-      await prisma.susuRound.update({
-        where: { id: c.roundId },
-        data: { status: "completed" },
-      });
-      if (!c.round.recipient) throw new Error('Round has no recipient');
-      await sendSMS(
-        c.round.recipient.phoneNumber,
-        templates.roundPayout(
-          c.round.recipient.displayName,
-          totalCollected,
-          c.round.group.currency,
-          c.round.group.name,
-          c.transactionRef ?? `R${c.round.roundNumber}`,
-        ),
-      );
-    }
+    await maybeTriggerPayout(c.roundId, "contribution_confirmed");
   } catch (err) {
     console.error("[sms] fireConfirmedSideEffects failed:", err);
   }

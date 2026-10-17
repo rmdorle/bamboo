@@ -5,6 +5,13 @@ import webhooksRouter from "./routes/webhooks.js";
 import ussdRouter from "./routes/ussd.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { startJobs } from "./jobs/index.js";
+import { assertPaymentConfig } from "./lib/paymentConfig.js";
+
+// Fail at boot, not on the first real payment.
+assertPaymentConfig();
+if (process.env.NODE_ENV === "production" && !process.env.USSD_CALLBACK_TOKEN) {
+  console.error("[ussd] USSD_CALLBACK_TOKEN not set: the USSD endpoint accepts any caller-supplied phone number");
+}
 
 const app = express();
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3001;

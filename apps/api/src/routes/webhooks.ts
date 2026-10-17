@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction, raw } from "express";
 import crypto from "crypto";
 import { z } from "zod";
 import { processWebhookPayment, WebhookProvider } from "../services/webhook.service.js";
+import { reconcileByProviderReference } from "../services/reconciliation.service.js";
 
 const router = Router();
 
@@ -216,7 +217,43 @@ async function handleWebhook(
   }
 }
 
+// ---- MTN MoMo API callbacks ------------------------------------------------
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Callbacks for requesttopay and disbursement transfers (the X-Callback-Url we
+ * send). MTN does not sign these, so the body is never trusted: it only names
+ * a reference (externalId is set to our reference), and the outcome comes from
+ * MTN's authenticated status API. Unknown references are ignored. Always 200,
+ * so a forged callback learns nothing and MTN stops retrying.
+ */
+async function handleMtnCallback(req: Request, res: Response) {
+  let ref: string | undefined;
+  try {
+    const body = JSON.parse((req.body as Buffer).toString("utf8")) as Record<string, unknown>;
+    const candidate = body.externalId ?? body.referenceId;
+    if (typeof candidate === "string") ref = candidate;
+  } catch {
+    // empty or non-JSON body: fall back to the header
+  }
+  ref = ref ?? req.header("x-reference-id") ?? undefined;
+
+  if (ref && UUID_RE.test(ref)) {
+    try {
+      await reconcileByProviderReference(ref);
+    } catch (err) {
+      // The reconciliation job will pick it up.
+      console.error("[webhook.mtn.callback] Lookup failed:", (err as Error).message);
+    }
+  }
+  res.status(200).json({ status: "received" });
+}
+
 // ---- Routes ----------------------------------------------------------------
+
+router.post("/mtn/callback", rawJson, (req, res) => handleMtnCallback(req, res));
+router.put("/mtn/callback", rawJson, (req, res) => handleMtnCallback(req, res));
 
 router.post("/mtn", rawJson, (req, res, next) => handleWebhook("mtn", req, res, next));
 router.post("/orange", rawJson, (req, res, next) => handleWebhook("orange", req, res, next));
@@ -225,7 +262,11 @@ router.post("/orange", rawJson, (req, res, next) => handleWebhook("orange", req,
 router.get("/", (_req, res) => {
   res.json({
     status: "ok",
-    endpoints: ["POST /api/v1/webhooks/mtn", "POST /api/v1/webhooks/orange"],
+    endpoints: [
+      "POST /api/v1/webhooks/mtn",
+      "POST|PUT /api/v1/webhooks/mtn/callback",
+      "POST /api/v1/webhooks/orange",
+    ],
   });
 });
 

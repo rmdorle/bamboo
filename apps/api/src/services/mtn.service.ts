@@ -1,4 +1,9 @@
 import crypto from "crypto";
+import {
+  assertStubAllowed,
+  isMomoProductConfigured,
+  momoCredentials,
+} from "../lib/paymentConfig.js";
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 //
@@ -7,12 +12,9 @@ import crypto from "crypto";
 //   MoMo APIs  (proxy.momoapi.mtn.com)  – Basic auth with API_USER_ID:API_KEY
 //   Platform APIs (api.mtn.com)          – OAuth V1 client_credentials grant
 //
-// MoMo creds (collection + disbursement):
+// MoMo creds are per product (collection, disbursement); see momoCredentials().
 const MOMO_BASE_URL = process.env.MTN_BASE_URL         ?? "https://proxy.momoapi.mtn.com";
 const TARGET_ENV    = process.env.MTN_TARGET_ENV        ?? "mtnliberia";
-const SUB_KEY       = process.env.MTN_SUBSCRIPTION_KEY  ?? "";
-const API_USER_ID   = process.env.MTN_API_USER_ID       ?? "";
-const API_KEY       = process.env.MTN_API_KEY           ?? "";
 
 // Platform OAuth V1 creds (AccountHolderInfo, KYC, and other developers.mtn.com APIs):
 const PLATFORM_BASE_URL        = process.env.MTN_PLATFORM_BASE_URL  ?? "https://api.mtn.com";
@@ -31,8 +33,8 @@ const SMS_SENDER_ADDRESS = process.env.MTN_SMS_SENDER_ADDRESS ?? "BAMBOO";
 // Override with MTN_PLATFORM_TOKEN_PATH if your subscription uses the legacy path.
 const PLATFORM_TOKEN_PATH = process.env.MTN_PLATFORM_TOKEN_PATH ?? "/v1/oauth/access_token";
 
-function isMomoConfigured(): boolean {
-  return !!(SUB_KEY && API_USER_ID && API_KEY);
+function isMomoConfigured(product: MtnProduct = "collection"): boolean {
+  return isMomoProductConfigured(product);
 }
 
 function isPlatformConfigured(): boolean {
@@ -322,12 +324,13 @@ async function getMomoToken(product: MtnProduct): Promise<string> {
   const cached = momoTokenCache.get(product);
   if (cached && cached.expiresAt > Date.now() + 60_000) return cached.value;
 
-  const credentials = Buffer.from(`${API_USER_ID}:${API_KEY}`).toString("base64");
+  const creds       = momoCredentials(product);
+  const credentials = Buffer.from(`${creds.apiUserId}:${creds.apiKey}`).toString("base64");
   const res = await fetch(`${MOMO_BASE_URL}/${product}/token/`, {
     method: "POST",
     headers: {
       Authorization:               `Basic ${credentials}`,
-      "Ocp-Apim-Subscription-Key": SUB_KEY,
+      "Ocp-Apim-Subscription-Key": creds.subscriptionKey,
     },
   });
 
@@ -389,7 +392,7 @@ async function momoFetch(
 ): Promise<Response> {
   const token   = await getMomoToken(product);
   const headers: Record<string, string> = {
-    "Ocp-Apim-Subscription-Key": SUB_KEY,
+    "Ocp-Apim-Subscription-Key": momoCredentials(product).subscriptionKey,
     "X-Target-Environment":      TARGET_ENV,
     Authorization:               `Bearer ${token}`,
   };
@@ -443,6 +446,7 @@ async function platformFetch(
 
 export async function fetchPlatformToken(): Promise<PlatformTokenResponse> {
   if (!isPlatformConfigured()) {
+    assertStubAllowed("MTN fetchPlatformToken");
     return {
       access_token: "stub-platform-token",
       token_type:   "BearerToken",
@@ -479,6 +483,7 @@ export async function fetchPlatformToken(): Promise<PlatformTokenResponse> {
 
 export async function getAccountHolderInfo(msisdn: string): Promise<AccountHolderInfo> {
   if (!isPlatformConfigured()) {
+    assertStubAllowed("MTN getAccountHolderInfo");
     return {
       sub:    msisdn,
       name:   "Stub User",
@@ -503,6 +508,7 @@ export async function getCustomerKyc(
   options: CustomerKycOptions = {},
 ): Promise<CustomerKycResult> {
   if (!isPlatformConfigured() && !PLATFORM_X_API_KEY) {
+    assertStubAllowed("MTN getCustomerKyc");
     return {
       idType:      "NATIONAL_ID",
       idNumber:    "STUB-000000000",
@@ -540,7 +546,10 @@ export async function getCustomerKyc(
 // ─── Account Active Check (MoMo API) ─────────────────────────────────────────
 
 export async function isAccountActive(msisdn: string): Promise<boolean> {
-  if (!isMomoConfigured()) return true;
+  if (!isMomoConfigured()) {
+    assertStubAllowed("MTN isAccountActive");
+    return true;
+  }
 
   const res = await momoFetch(
     "collection",
@@ -556,10 +565,19 @@ export async function isAccountActive(msisdn: string): Promise<boolean> {
 
 // ─── Request To Pay — USSD push collection (MoMo API) ────────────────────────
 
-export async function requestToPay(params: RequestToPayParams): Promise<string> {
-  if (!isMomoConfigured()) return `stub-rtp-${crypto.randomUUID()}`;
+// Callers may supply referenceId (the X-Reference-Id, a UUID v4) so they can
+// persist it before dispatch. MTN rejects a reused reference with 409, which
+// we treat as "already accepted": that makes a retry after a crash safe.
 
-  const referenceId = crypto.randomUUID();
+export async function requestToPay(
+  params: RequestToPayParams & { referenceId?: string },
+): Promise<string> {
+  if (!isMomoConfigured("collection")) {
+    assertStubAllowed("MTN requestToPay");
+    return params.referenceId ?? `stub-rtp-${crypto.randomUUID()}`;
+  }
+
+  const referenceId = params.referenceId ?? crypto.randomUUID();
   const res = await momoFetch("collection", "/collection/v1_0/requesttopay", {
     method:      "POST",
     referenceId,
@@ -574,6 +592,7 @@ export async function requestToPay(params: RequestToPayParams): Promise<string> 
     },
   });
 
+  if (res.status === 409 && params.referenceId) return referenceId;
   if (res.status !== 202) {
     throw new MtnApiError(`RequestToPay failed: HTTP ${res.status}`, res.status);
   }
@@ -581,8 +600,10 @@ export async function requestToPay(params: RequestToPayParams): Promise<string> 
   return referenceId;
 }
 
+/** Throws MtnApiError with statusCode 404 when MTN has no such reference. */
 export async function getRequestToPayStatus(referenceId: string): Promise<RequestToPayStatus> {
-  if (!isMomoConfigured()) {
+  if (!isMomoConfigured("collection")) {
+    assertStubAllowed("MTN getRequestToPayStatus");
     return { referenceId, status: "SUCCESSFUL", financialTransactionId: `stub-ftxn-${referenceId}` };
   }
 
@@ -603,10 +624,15 @@ export async function getRequestToPayStatus(referenceId: string): Promise<Reques
 
 // ─── Disbursement — payout to recipient (MoMo API) ───────────────────────────
 
-export async function disburseTransfer(params: DisburseParams): Promise<string> {
-  if (!isMomoConfigured()) return `stub-disb-${crypto.randomUUID()}`;
+export async function disburseTransfer(
+  params: DisburseParams & { referenceId?: string },
+): Promise<string> {
+  if (!isMomoConfigured("disbursement")) {
+    assertStubAllowed("MTN disburseTransfer");
+    return params.referenceId ?? `stub-disb-${crypto.randomUUID()}`;
+  }
 
-  const referenceId = crypto.randomUUID();
+  const referenceId = params.referenceId ?? crypto.randomUUID();
   const res = await momoFetch("disbursement", "/disbursement/v1_0/transfer", {
     method:      "POST",
     referenceId,
@@ -621,6 +647,7 @@ export async function disburseTransfer(params: DisburseParams): Promise<string> 
     },
   });
 
+  if (res.status === 409 && params.referenceId) return referenceId;
   if (res.status !== 202) {
     throw new MtnApiError(`Disbursement transfer failed: HTTP ${res.status}`, res.status);
   }
@@ -628,8 +655,10 @@ export async function disburseTransfer(params: DisburseParams): Promise<string> 
   return referenceId;
 }
 
+/** Throws MtnApiError with statusCode 404 when MTN has no such reference. */
 export async function getDisbursementStatus(referenceId: string): Promise<DisburseStatus> {
-  if (!isMomoConfigured()) {
+  if (!isMomoConfigured("disbursement")) {
+    assertStubAllowed("MTN getDisbursementStatus");
     return { referenceId, status: "SUCCESSFUL", financialTransactionId: `stub-ftxn-${referenceId}` };
   }
 
@@ -652,6 +681,7 @@ export async function getDisbursementStatus(referenceId: string): Promise<Disbur
 
 export async function createPayment(params: CreatePaymentParams): Promise<PaymentResult> {
   if (!isPlatformConfigured() && !PLATFORM_X_API_KEY) {
+    assertStubAllowed("MTN createPayment");
     return {
       transactionId:    params.transactionId ?? `stub-pay-${crypto.randomUUID()}`,
       statusCode:       "0000",
@@ -697,6 +727,7 @@ export async function createPayment(params: CreatePaymentParams): Promise<Paymen
 
 export async function createPaymentLink(params: PaymentLinkParams): Promise<PaymentLinkResult> {
   if (!isPlatformConfigured() && !PLATFORM_X_API_KEY) {
+    assertStubAllowed("MTN createPaymentLink");
     return {
       paymentLink:        `https://pay.mtn.com/stub/${params.clientCorrelator}`,
       expirationDateTime: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
@@ -737,6 +768,7 @@ export async function createPaymentLink(params: PaymentLinkParams): Promise<Paym
 
 export async function reversePayment(params: ReversePaymentParams): Promise<PaymentResult> {
   if (!isPlatformConfigured() && !PLATFORM_X_API_KEY) {
+    assertStubAllowed("MTN reversePayment");
     return {
       transactionId: `stub-rev-${crypto.randomUUID()}`,
       statusCode:    "0000",
@@ -880,6 +912,7 @@ export async function deleteSmsSubscription(subscriptionId: string): Promise<voi
 
 export async function submitWithdrawal(params: SubmitWithdrawalParams): Promise<WithdrawalResult> {
   if (!isPlatformConfigured() && !PLATFORM_X_API_KEY) {
+    assertStubAllowed("MTN submitWithdrawal");
     return {
       statusCode:    "0000",
       statusMessage: "success",
@@ -942,7 +975,10 @@ export async function submitWithdrawal(params: SubmitWithdrawalParams): Promise<
 // ─── MoMo RequestToWithdraw — subscriber pull (MoMo API) ─────────────────────
 
 export async function requestToWithdraw(params: RequestToWithdrawParams): Promise<string> {
-  if (!isMomoConfigured()) return `stub-rtw-${crypto.randomUUID()}`;
+  if (!isMomoConfigured()) {
+    assertStubAllowed("MTN requestToWithdraw");
+    return `stub-rtw-${crypto.randomUUID()}`;
+  }
 
   const referenceId = crypto.randomUUID();
   const res = await momoFetch("collection", "/collection/v1_0/requesttowithdraw", {
@@ -970,6 +1006,7 @@ export async function getRequestToWithdrawStatus(
   referenceId: string,
 ): Promise<RequestToWithdrawStatus> {
   if (!isMomoConfigured()) {
+    assertStubAllowed("MTN getRequestToWithdrawStatus");
     return { referenceId, status: "SUCCESSFUL", financialTransactionId: `stub-ftxn-${referenceId}` };
   }
 

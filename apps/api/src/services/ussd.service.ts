@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { paybillNumber } from "../lib/paymentConfig.js";
 import { prisma } from "../lib/prisma.js";
 import { sendSMS } from "./sms.service.js";
 import {
@@ -294,16 +295,17 @@ async function route(ctx: {
     const subIndex = selected.subPathStart;
     const payDest =
       user.mobileMoneyProvider === "lonestar" ? "MTN Lonestar" : "Orange Money";
+    // Bamboo's paybill for that operator. This used to print the member's
+    // OWN wallet number, i.e. "send the money to yourself".
     const payNumber =
-      user.mobileMoneyProvider === "lonestar"
-        ? user.lonestarNumber ?? "MTN merchant line"
-        : user.orangeMoneyNumber ?? "Orange merchant line";
+      paybillNumber(user.mobileMoneyProvider === "lonestar" ? "mtn" : "orange") ??
+      "Bamboo merchant number (see app)";
 
     if (path.length === subIndex) {
       return con(
         [
           `Your Round ${round.roundNumber} contribution is ${fmtAmount(group.contributionAmount, group.currency)}`,
-          `Send to ${payDest}: ${payNumber}`,
+          `Pay ${payDest} merchant ${payNumber} from this phone`,
           "Then:",
           "1. I have sent my payment",
           "0. Cancel",

@@ -4,7 +4,6 @@ import { authenticate } from "../middleware/authenticate.js";
 import {
   lookupRecipient,
   initiateTransfer,
-  disburseTo,
   getTransferHistory,
 } from "../services/directTransfer.service.js";
 
@@ -49,8 +48,12 @@ router.post("/", async (req, res, next) => {
     res.status(201).json({ data: result });
   } catch (err) {
     const statusCode = (err as { statusCode?: number }).statusCode;
-    if (statusCode === 400 || statusCode === 404) {
+    if (statusCode === 400 || statusCode === 404 || statusCode === 409) {
       res.status(statusCode).json({ error: (err as Error).message });
+      return;
+    }
+    if (statusCode !== undefined && statusCode >= 500) {
+      res.status(503).json({ error: (err as Error).message });
       return;
     }
     next(err);

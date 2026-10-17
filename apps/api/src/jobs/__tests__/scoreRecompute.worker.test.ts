@@ -25,7 +25,6 @@ vi.mock('../../lib/prisma.js', () => ({
 }));
 
 // ---- Import AFTER mock is registered ----------------------------------------
-// eslint-disable-next-line import/first
 import { reclaimStaleJobs } from '../scoreRecompute.worker.js';
 import { prisma } from '../../lib/prisma.js';
 

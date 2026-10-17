@@ -166,6 +166,12 @@ export async function removeMember(
     if (group.visibility === "public") {
       throw new Error("Public circles cannot drop members — use replace instead");
     }
+    // Once the circle is running, the pot and the payout schedule assume every
+    // seat is filled: dropping a member would make each payout larger than
+    // what was collected, and that member's payout round could never run.
+    if (group.status !== "forming") {
+      throw new Error("Members can only be removed while the circle is forming — use replace instead");
+    }
     if (memberUserId === adminId) {
       throw new Error("The admin cannot remove themselves");
     }
@@ -195,9 +201,8 @@ export async function removeMember(
       },
     });
 
-    // In forming state we compact remaining active members so 1..N stays
-    // contiguous (required by activateGroup). Active groups keep the gap.
-    if (group.status === "forming" && removedPosition !== null) {
+    // Compact remaining active members so 1..N stays contiguous (required by activateGroup).
+    if (removedPosition !== null) {
       const above = await tx.groupMember.findMany({
         where: {
           groupId,
@@ -293,6 +298,21 @@ export async function replaceMember(
         status: "active",
       },
     });
+
+    // Rounds and the schedule are written at activation with the recipient's
+    // user id. Hand the departing member's future payouts to the replacement,
+    // or those rounds would name someone who is no longer a member and never
+    // pay out. assertMemberModifiable already ruled out completed/active rounds.
+    if (group.status !== "forming") {
+      await tx.susuRound.updateMany({
+        where: { groupId, recipientId: memberUserId, status: "pending" },
+        data: { recipientId: newUser.id },
+      });
+      await tx.payoutSchedule.updateMany({
+        where: { groupId, userId: memberUserId },
+        data: { userId: newUser.id },
+      });
+    }
 
     await writeAudit(tx, adminId, "group.replace_member", "GroupMember", created.id, {
       groupId,

@@ -2,7 +2,11 @@ import { Response, Router } from "express";
 import { z } from "zod";
 import { authenticate } from "../middleware/authenticate.js";
 import { requireKycApproved } from "../middleware/requireKyc.js";
+import { CollectionUnavailable } from "../services/collectionProvider.service.js";
+import { PaymentStubForbidden } from "../lib/paymentConfig.js";
+import { MtnApiError } from "../services/mtn.service.js";
 import {
+  PaymentRequestError,
   ProviderUnavailable,
   initiateLonestar,
   initiateOrangeMoney,
@@ -27,12 +31,21 @@ const statusQuerySchema = z.object({
 });
 
 function handleServiceError(err: unknown, res: Response): boolean {
-  if (err instanceof ProviderUnavailable) {
+  if (err instanceof ProviderUnavailable || err instanceof CollectionUnavailable) {
     res.status(503).json({
       error: err.message,
       code: 503,
-      provider: err.provider,
+      provider: err instanceof ProviderUnavailable ? err.provider : err.method,
     });
+    return true;
+  }
+  if (err instanceof PaymentStubForbidden || err instanceof MtnApiError) {
+    // Provider down or misconfigured during a status check.
+    res.status(503).json({ error: "Payment provider is unavailable, try again shortly", code: 503 });
+    return true;
+  }
+  if (err instanceof PaymentRequestError) {
+    res.status(err.statusCode).json({ error: err.message, code: err.statusCode });
     return true;
   }
   const message = (err as Error).message ?? "Unexpected error";

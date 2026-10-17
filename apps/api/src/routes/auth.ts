@@ -9,7 +9,7 @@ import {
   verifyOTP,
 } from "../services/auth.service.js";
 import { authenticate } from "../middleware/authenticate.js";
-import { authRateLimiter } from "../middleware/rateLimiter.js";
+import { authRateLimiter, refreshRateLimiter } from "../middleware/rateLimiter.js";
 import { prisma } from "../lib/prisma.js";
 
 const router = Router();
@@ -41,6 +41,8 @@ function handleAuthError(err: unknown, res: Response): boolean {
       ? 500
       : err.code === "locked" || err.code === "too_many_attempts"
         ? 429
+        : err.code === "suspended"
+          ? 403
         : err.code === "refresh_expired" || err.code === "refresh_revoked"
           ? 401
           : 401;
@@ -94,7 +96,7 @@ router.post("/verify-otp", authRateLimiter, async (req, res, next) => {
 
 // ---- /auth/refresh ----------------------------------------------------------
 
-router.post("/refresh", authRateLimiter, async (req, res, next) => {
+router.post("/refresh", refreshRateLimiter, async (req, res, next) => {
   try {
     const { refreshToken } = refreshSchema.parse(req.body);
     const rotated = await rotateRefreshToken(refreshToken);
@@ -113,7 +115,7 @@ router.post("/refresh", authRateLimiter, async (req, res, next) => {
 
 // ---- /auth/logout -----------------------------------------------------------
 
-router.post("/logout", authRateLimiter, async (req, res, next) => {
+router.post("/logout", refreshRateLimiter, async (req, res, next) => {
   try {
     const { refreshToken } = logoutSchema.parse(req.body);
     await revokeRefreshToken(refreshToken);
